@@ -111,6 +111,27 @@ export default function ThermalPrintModal({ isOpen, onClose, job, companyName, c
                .replace(/ç/g, 'c').replace(/Ç/g, 'C');
   };
 
+  // ESC/POS fişlerinde uzun cevapları kesmek yerine alt satıra taşı.
+  const wrapReceiptText = (value: unknown, width = 32) => {
+    const text = sanitizeText(String(value ?? '')).replace(/\s+/g, ' ').trim();
+    if (!text) return [''];
+    const lines: string[] = [];
+    let line = '';
+    for (const word of text.split(' ')) {
+      if (line && `${line} ${word}`.length <= width) line += ` ${word}`;
+      else {
+        if (line) lines.push(line);
+        if (word.length <= width) line = word;
+        else {
+          for (let i = 0; i < word.length; i += width) lines.push(word.slice(i, i + width));
+          line = '';
+        }
+      }
+    }
+    if (line) lines.push(line);
+    return lines;
+  };
+
   const parseJobData = () => {
     let rawNote = job.details?.note || job.taskNote || '';
     let extractedChecklist: { key: string, val: string }[] = [];
@@ -159,7 +180,7 @@ export default function ThermalPrintModal({ isOpen, onClose, job, companyName, c
   
   const asset = assets?.find(a => String(a.id) === String(job.asset_id));
   const assetName = asset ? `${asset.apartmentName || ''} - ${asset.name || ''}`.replace(/^- |-$/g, '').trim() : (job.asset_name || job.details?.assetName || job.customer_name);
-  const assetLocation = asset?.location || 'Belirtilmedi';
+  const assetLocation = asset?.location || asset?.address || asset?.full_address || asset?.fullAddress || job.asset_location || job.asset_address || job.location || 'Belirtilmedi';
   const currentMonth = new Date().toLocaleString('tr-TR', { month: 'long' });
   
   let formattedDate = new Date().toLocaleDateString('tr-TR');
@@ -284,8 +305,15 @@ export default function ThermalPrintModal({ isOpen, onClose, job, companyName, c
     
     addText('Fis Numarasi : ' + job.id + '\n');
     addText('Tarih        : ' + formattedDate + ' ' + formattedTime + '\n');
-    addText('Tesis Adi    : ' + sanitizeText(assetName) + '\n');
-    addText('Konum        : ' + sanitizeText(assetLocation) + '\n');
+    const addField = (label: string, value: unknown) => {
+      const prefix = `${sanitizeText(label)} : `;
+      const indent = ' '.repeat(prefix.length);
+      const lines = wrapReceiptText(value, Math.max(8, 32 - prefix.length));
+      addText(prefix + lines[0] + '\n');
+      lines.slice(1).forEach(line => addText(indent + line + '\n'));
+    };
+    addField('Tesis Adi', assetName);
+    addField('Adres', assetLocation);
     
     addText(divider);
     
@@ -296,16 +324,8 @@ export default function ThermalPrintModal({ isOpen, onClose, job, companyName, c
             const isPositive = ['evet', 'var', 'true', 'ok', 'uygun', 'sorunsuz'].some(v => valStr === v || valStr.includes(v));
             const isNegative = ['hayir', 'hayır', 'yok', 'false', 'uygun degil', 'değil', 'sorunlu', 'kotu', 'kötü'].some(v => valStr === v || valStr.includes(v));
             
-            if (isPositive || isNegative) {
-                if (cleanKey.length > 25) cleanKey = cleanKey.substring(0, 25);
-                const paddedKey = cleanKey.padEnd(26, ' ');
-                const isChecked = isPositive ? '[X]' : '[ ]';
-                addText(paddedKey + isChecked + '\n');
-            } else {
-                if (cleanKey.length > 15) cleanKey = cleanKey.substring(0, 15);
-                const paddedKey = cleanKey.padEnd(16, ' ');
-                addText(paddedKey + ': ' + sanitizeText(item.val).substring(0, 14) + '\n');
-            }
+            // Tam yanıtı bas; yalnızca kutucuk basmak detayları kaybettiriyor.
+            wrapReceiptText(`${cleanKey}: ${item.val}`).forEach(line => addText(line + '\n'));
         });
         addText(divider);
     }
@@ -313,13 +333,14 @@ export default function ThermalPrintModal({ isOpen, onClose, job, companyName, c
     if (job.details?.usedMaterials && job.details.usedMaterials.length > 0) {
         addText(boldOn + 'Kullanilan Malzemeler:\n' + boldOff);
         job.details.usedMaterials.forEach((m: any) => {
-            addText(`- ${sanitizeText(m.name)} (${m.quantity} ${sanitizeText(m.unit)})\n`);
+            wrapReceiptText(`- ${m.name} (${m.quantity} ${m.unit})`).forEach(line => addText(line + '\n'));
         });
         addText(divider);
     }
 
     if (cleanNote) {
-        addText(boldOn + 'Bakim Notu : \n' + boldOff + sanitizeText(cleanNote) + '\n');
+        addText(boldOn + 'Bakim Notu : \n' + boldOff);
+        cleanNote.split(/\r?\n/).forEach((noteLine: string) => wrapReceiptText(noteLine).forEach(line => addText(line + '\n')));
         addText(divider);
     }
 
@@ -561,7 +582,7 @@ export default function ThermalPrintModal({ isOpen, onClose, job, companyName, c
                             <span className="font-normal uppercase break-words flex-1">{assetName}</span>
                         </div>
                         <div className="flex mt-1.5">
-                            <span className="font-bold w-[100px] shrink-0">Konum</span>
+                            <span className="font-bold w-[100px] shrink-0">Adres</span>
                             <span className="w-4 shrink-0">:</span>
                             <span className="font-normal uppercase break-words flex-1">{assetLocation}</span>
                         </div>
