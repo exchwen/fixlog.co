@@ -2,8 +2,9 @@
 
 import React, { useState } from 'react';
 import { CreditCard, CheckCircle, Copy, Check } from 'lucide-react';
+import { getPlanPrice } from '@/lib/pricing.mjs';
 
-export default function BillingTab({ data, settingsForm = {}, companySlug = '' }: any) {
+export default function BillingTab({ data, settingsForm = {}, companySlug = '', handleAction }: any) {
   const [copied, setCopied] = useState(false);
   const iban = 'TR660006200042500006287276';
   const companyName = settingsForm?.companyName || settingsForm?.company_name || data?.companyName || data?.company_name || data?.settings?.company_name || data?.settings?.companyName || 'Firma adı belirtilmedi';
@@ -14,65 +15,72 @@ export default function BillingTab({ data, settingsForm = {}, companySlug = '' }
   };
   const refCode = settingsForm?.referralCode || settingsForm?.referral_code || data?.referralCode || data?.referral_code || 'BEKLENİYOR...';
   
-  // 🚀 YENİ: Hometab ile birebir aynı dinamik fatura hesaplaması (Tamamen Agresif Veri Arama)
-  const { totalAssetsCount, baseFee, perAssetFee, currentUsageBill, activeReferrals, isExempt, finalBill, subStatus, trialEndsAt } = React.useMemo(() => {
-    
-    // 1. Varlık Sayısı: Undefined veya string gelme ihtimaline karşı Number() ile zorluyoruz
-    const rawAssets = data?.stats?.assets ?? data?.assets?.length ?? settingsForm?.stats?.assets ?? settingsForm?.assets?.length ?? 0;
-    const assetsCount = Number(rawAssets) || 0;
-    
-    // 2. Muafiyet (VIP): API'den "1" (string) gelme riskine karşı Number() === 1 veya text === 'true' kontrolü
+  const {
+    totalElevatorsCount,
+    currentUsageBill,
+    activeReferrals,
+    isExempt,
+    finalBill,
+    billingInterval,
+    subStatus,
+    trialEndsAt,
+    requiresCustomQuote,
+    pendingProrataAmount,
+  } = React.useMemo(() => {
+    const rawElevators = data?.elevator_count ?? settingsForm?.elevator_count ?? data?.stats?.assets ?? data?.assets?.length ?? 0;
+    const elevatorsCount = Math.max(0, Number(rawElevators) || 0);
     const rawExempt = data?.has_masterboss_gift ?? settingsForm?.has_masterboss_gift;
     const exemptStatus = Number(rawExempt) === 1 || String(rawExempt).toLowerCase() === 'true';
-    
-    // 3. Fiyatlandırma
-    const rawBasePrice = data?.custom_base_price ?? settingsForm?.custom_base_price;
-    const bFee = rawBasePrice !== undefined && rawBasePrice !== null 
-                 ? Number(rawBasePrice) 
-                 : Number(data?.global_base_price || settingsForm?.global_base_price || 3000);
-                 
-    const rawAssetPrice = data?.custom_per_asset_price ?? settingsForm?.custom_per_asset_price;
-    const pAssetFee = rawAssetPrice !== undefined && rawAssetPrice !== null 
-                      ? Number(rawAssetPrice) 
-                      : Number(data?.global_asset_price || settingsForm?.global_asset_price || 50);
-  
-    // 4. Güncel Kullanım Faturası
-    const cUsageBill = exemptStatus ? 0 : bFee + (assetsCount * pAssetFee);
     const aReferrals = Number(data?.free_months_balance ?? settingsForm?.free_months_balance ?? 0);
-  
-    let fBill = cUsageBill;
-    let rCredits = 0;
-  
-    if (exemptStatus) {
-        fBill = 0;
-    } else if (aReferrals > 0) {
-        rCredits = bFee; // Sadece taban ücreti düşer
-        fBill = Math.max(0, cUsageBill - rCredits);
-    }
-    
-    // 5. Abonelik Durumu
+    const interval = data?.billing_interval === 'annual' ? 'annual' : 'monthly';
+    const pricing = getPlanPrice(elevatorsCount, interval);
+    const isCustom = pricing.id === 'custom';
+    const customMonthlyPrice = Number(data?.custom_monthly_price || 0) || null;
+    const customAnnualPrice = Number(data?.custom_annual_price || 0) || null;
+    const requiresCustom = isCustom && (!customMonthlyPrice || !customAnnualPrice);
+    const selectedPrice = isCustom ? interval === 'annual' ? customAnnualPrice : customMonthlyPrice : pricing.price;
+    const monthlyEquivalent = Number(isCustom ? customMonthlyPrice : pricing.monthlyEquivalent) || 0;
+    const cUsageBill = exemptStatus || elevatorsCount === 0 || requiresCustom ? 0 : Number(selectedPrice || 0);
+    const referralDiscount = !exemptStatus && aReferrals > 0 && elevatorsCount > 0
+      ? Math.min(cUsageBill, monthlyEquivalent)
+      : 0;
+    const fBill = exemptStatus ? 0 : Math.max(0, cUsageBill - referralDiscount);
     const sStatus = data?.subscription_status || settingsForm?.subscription_status || 'active';
     const tEndsAt = data?.trial_ends_at || settingsForm?.trial_ends_at;
-  
+
     return {
-        totalAssetsCount: assetsCount,
-        baseFee: bFee,
-        perAssetFee: pAssetFee,
-        currentUsageBill: cUsageBill,
-        activeReferrals: aReferrals,
-        isExempt: exemptStatus,
-        finalBill: fBill,
-        subStatus: sStatus,
-        trialEndsAt: tEndsAt
+      totalElevatorsCount: elevatorsCount,
+      currentUsageBill: cUsageBill,
+      activeReferrals: aReferrals,
+      isExempt: exemptStatus,
+      finalBill: fBill,
+      billingInterval: interval,
+      subStatus: sStatus,
+      trialEndsAt: tEndsAt,
+      requiresCustomQuote: requiresCustom,
+      pendingProrataAmount: Number(data?.pending_prorata_amount || 0),
     };
   }, [data, settingsForm]);
-  
 
+  const paymentAmount = pendingProrataAmount > 0 ? pendingProrataAmount : finalBill;
+  const pendingBillingInterval = data?.pending_billing_interval || null;
+  const updateBillingInterval = async (nextInterval: 'monthly' | 'annual') => {
+    const hasCurrentPeriod = subStatus === 'active'
+      && Number.isFinite(Date.parse(data?.billing_cycle_anchor || ''))
+      && Date.parse(data.billing_cycle_anchor) > Date.now();
+    const message = hasCurrentPeriod
+      ? `Fatura dönemi mevcut dönem sonunda ${nextInterval === 'annual' ? 'yıllık' : 'aylık'} olarak değişecek. Devam edilsin mi?`
+      : `Fatura dönemi ${nextInterval === 'annual' ? 'yıllık' : 'aylık'} olarak seçilecek. Devam edilsin mi?`;
+    if (!window.confirm(message)) return;
+    await handleAction?.('set-billing-interval', { billingInterval: nextInterval }, null, null);
+  };
   const receiptMessage = [
     'Merhaba, banka havalesi/EFT dekontumu iletiyorum.',
     `Firma adı: ${companyName}`,
     `Firma kodu: ${companyCode}`,
-    `Ödeme tutarı: ${finalBill.toLocaleString('tr-TR')} TL`,
+    `Asansör adedi: ${totalElevatorsCount}`,
+    `Plan: ${billingInterval === 'annual' ? 'Yıllık' : 'Aylık'}`,
+    `Ödeme tutarı: ${requiresCustomQuote ? 'Özel fiyat teklifi gerekli' : `${paymentAmount.toLocaleString('tr-TR')} TL (KDV dahil)`}`,
     'Ödemenin kontrol edilerek aboneliğime işlenmesini rica ederim.'
   ].join('\n');
 
@@ -87,8 +95,31 @@ export default function BillingTab({ data, settingsForm = {}, companySlug = '' }
            </label>
            <div className="grid grid-cols-1 gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:gap-5 sm:p-6 lg:grid-cols-[minmax(0,1fr)_260px] lg:items-start">
              <div className="w-full min-w-0 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 sm:p-6">
-                <h4 className="text-sm font-black text-emerald-900">Banka Havalesi / EFT</h4>
-                <p className="mt-1 text-xs text-emerald-800">Ödeme açıklamasına firma adınızı yazın.</p>
+                <label className="block text-xs font-bold text-emerald-900">Fatura dönemi</label>
+                <select value={pendingBillingInterval || billingInterval} onChange={(event) => updateBillingInterval(event.target.value as 'monthly' | 'annual')} className="mt-1 w-full rounded-xl border border-emerald-200 bg-white px-3 py-3 text-sm font-bold text-slate-900 sm:max-w-xs">
+                  <option value="monthly">Aylık</option>
+                  <option value="annual">Yıllık</option>
+                </select>
+                {pendingBillingInterval && <p className="mt-1 text-[11px] text-emerald-800">Bir sonraki dönemde {pendingBillingInterval === 'annual' ? 'yıllık' : 'aylık'} plana geçilecek.</p>}
+                {requiresCustomQuote ? (
+                  <>
+                    <h4 className="text-sm font-black text-emerald-900">Özel fiyat teklifi</h4>
+                    <p className="mt-1 text-xs text-emerald-800">500 ve üzeri asansör için teklif almak üzere bizimle iletişime geçin.</p>
+                    <a href="https://wa.me/905457846752?text=500%20ve%20%C3%BCzeri%20asans%C3%B6r%20i%C3%A7in%20fiyat%20teklifi%20almak%20istiyorum." target="_blank" rel="noopener noreferrer" className="mt-4 inline-flex w-full items-center justify-center rounded-xl bg-[#25D366] px-4 py-3 text-sm font-black text-white shadow-sm transition hover:bg-[#1fb85a] sm:w-auto">Teklif iste · WhatsApp</a>
+                  </>
+                ) : totalElevatorsCount === 0 ? (
+                  <>
+                    <h4 className="text-sm font-black text-emerald-900">Ücretsiz kullanım</h4>
+                    <p className="mt-1 text-xs text-emerald-800">Hesabınızda asansör kaydı olmadığı sürece plan ücreti alınmaz.</p>
+                  </>
+                ) : (
+                  <>
+                    <h4 className="text-sm font-black text-emerald-900">Banka Havalesi / EFT</h4>
+                    <p className="mt-1 text-xs text-emerald-800">Ödeme açıklamasına firma adınızı yazın. Otomatik tahsilat yapılmaz.</p>
+                    <div className="mt-3 rounded-xl border border-emerald-100 bg-white px-4 py-3">
+                      <span className="block text-[11px] font-bold uppercase tracking-wide text-slate-500">{pendingProrataAmount > 0 ? 'Kalan dönem plan farkı' : `${billingInterval === 'annual' ? 'Yıllık' : 'Aylık'} plan ücreti`}</span>
+                      <span className="mt-1 block text-lg font-black text-slate-900">₺{paymentAmount.toLocaleString('tr-TR')} <span className="text-xs font-bold text-slate-500">KDV dahil</span></span>
+                    </div>
                 <div className="mt-5 grid gap-3 sm:grid-cols-2">
                   <div className="rounded-xl border border-emerald-100 bg-white px-4 py-3"><span className="block text-[11px] font-bold uppercase tracking-wide text-slate-500">Alıcı</span><span className="mt-1 block text-sm font-bold text-slate-900">Doğukan KAYA</span></div>
                   <div className="rounded-xl border border-emerald-100 bg-white px-4 py-3"><span className="block text-[11px] font-bold uppercase tracking-wide text-slate-500">Banka</span><span className="mt-1 block text-sm font-bold text-slate-900">Garanti Bankası</span></div>
@@ -98,6 +129,8 @@ export default function BillingTab({ data, settingsForm = {}, companySlug = '' }
                   <button type="button" onClick={copyIban} className="mt-3 inline-flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-emerald-700 sm:mt-0 sm:w-auto">{copied ? <Check size={16} /> : <Copy size={16} />}{copied ? 'IBAN Kopyalandı' : 'IBANı Kopyala'}</button>
                 </div>
                 <a href={`https://wa.me/905457846752?text=${encodeURIComponent(receiptMessage)}`} target="_blank" rel="noopener noreferrer" className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 py-3 text-sm font-black text-white shadow-sm transition hover:bg-[#1fb85a] sm:w-auto">Dekont Gönder · WhatsApp</a>
+                  </>
+                )}
              </div>
 
              <div className="w-full min-w-0 rounded-2xl border border-blue-200 bg-blue-50/60 p-5 text-center shadow-sm lg:p-4">
@@ -117,14 +150,14 @@ export default function BillingTab({ data, settingsForm = {}, companySlug = '' }
                     <>
                         <span className="block text-lg font-black mb-1 text-blue-600">Deneme Sürümü</span>
                         {(() => {
-                            if (!trialEndsAt) return <span className="block text-[10px] font-bold text-slate-500 uppercase">Aylık: Ücretsiz</span>;
+                            if (!trialEndsAt) return <span className="block text-[10px] font-bold text-slate-500 uppercase">Deneme süresince ücretsiz</span>;
                             const today = new Date();
                             const endDate = new Date(trialEndsAt);
                             today.setHours(0, 0, 0, 0);
                             endDate.setHours(0, 0, 0, 0);
                             const diff = Math.ceil((endDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-                            if (diff <= 0) return <span className="block text-[9px] font-black text-rose-500 tracking-widest leading-tight bg-rose-50 py-1.5 px-2 rounded-lg border border-rose-200">Süreniz Doldu. Ödeme yapmazsanız hesabınız kısıtlanacaktır.</span>;
-                            return <span className="block text-[9px] font-black text-blue-500 tracking-widest leading-tight bg-blue-50 py-1.5 px-2 rounded-lg border border-blue-200">Kalan Süre: {diff} Gün.<br/>Deneme bitince ödeme yapmazsanız hesabınız kısıtlanacaktır.</span>;
+                            if (diff <= 0) return <span className="block text-[9px] font-black text-rose-500 tracking-widest leading-tight bg-rose-50 py-1.5 px-2 rounded-lg border border-rose-200">Deneme süreniz sona erdi. Ücretli kullanıma geçmek için ödeme onayı gerekir.</span>;
+                            return <span className="block text-[9px] font-black text-blue-500 tracking-widest leading-tight bg-blue-50 py-1.5 px-2 rounded-lg border border-blue-200">Kalan süre: {diff} gün.<br/>Deneme bitince devam etmek için ödeme onayı gerekir.</span>;
                         })()}
                     </>
                 ) : subStatus === 'past_due' ? (
@@ -142,7 +175,7 @@ export default function BillingTab({ data, settingsForm = {}, companySlug = '' }
                         <span className="block text-lg font-black mb-1 text-emerald-600">Aktif</span>
                         
                         <span className="block text-[10px] font-bold text-slate-500 uppercase mb-1.5">
-                            Aylık: ₺{finalBill.toLocaleString('tr-TR')}
+                            {billingInterval === 'annual' ? 'Yıllık' : 'Aylık'}: ₺{finalBill.toLocaleString('tr-TR')}
                             {activeReferrals > 0 && (
                                 <span className="line-through text-slate-400 ml-1">₺{currentUsageBill.toLocaleString('tr-TR')}</span>
                             )}
@@ -150,7 +183,7 @@ export default function BillingTab({ data, settingsForm = {}, companySlug = '' }
                         
                         {activeReferrals > 0 ? (
                            <span className="block text-[9px] font-black text-emerald-600 uppercase tracking-widest leading-tight bg-emerald-50 py-1.5 px-2 rounded-lg border border-emerald-200">
-                               🎁 Bu Ay İndirimli Kullanım!<br/>(Kalan Hediye: {activeReferrals} Ay)
+                               🎁 Ücretsiz kullanım hakkı<br/>(Kalan: {activeReferrals} ay)
                            </span>
                         ) : (
                            <span className="block text-[9px] font-black text-emerald-600 tracking-widest leading-tight bg-emerald-50 py-1.5 px-2 rounded-lg border border-emerald-200">
@@ -173,7 +206,7 @@ export default function BillingTab({ data, settingsForm = {}, companySlug = '' }
              <div className="flex-1 space-y-3 w-full">
                 <h4 className="font-black text-emerald-800 text-sm">Tavsiye Et, Kumbaranda Biriksin!</h4>
                 <p className="text-xs text-emerald-700/80 font-medium leading-relaxed">
-                  Referans kodunuz ile kayıt olan ve ilk ödemesini gerçekleştiren <strong> her firma için kumbaranıza + 1 ay 3000 TL değerinde indirim kazanılır.</strong> Sınır yok, kaç firma getirirseniz o kadar ay indirim kazanırsınız! (Kayıt olan firma da hoş geldin hediyesi olarak 1 ay indirim kazanır).
+                  Referans kodunuz ile kayıt olan ve ilk ödemesini gerçekleştiren her firma için 1 ay ücretsiz kullanım hakkı kazanırsınız. Sınır yoktur; kayıt olan firma da 1 ay ücretsiz kullanım hakkı kazanır.
                 </p>
                 <div className="mt-4 flex flex-col sm:flex-row items-center gap-3">
                    <div className="flex bg-white border border-emerald-200 rounded-xl overflow-hidden w-full sm:w-auto shadow-sm">

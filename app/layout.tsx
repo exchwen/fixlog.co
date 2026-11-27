@@ -14,8 +14,8 @@ export const viewport: Viewport = {
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://fixlog.co'),
-  title: 'FixLog.co | Profesyonel Saha ve İş Takip Sistemi',
-  description: 'Asansör bakım ve saha operasyonlarınızı sıfır maliyet kaybıyla yönetin. Otonom iş atama, QR varlık takibi ve akıllı stok yönetimi.',
+  title: 'Asansör Bakım Programı | FixLog.co',
+  description: 'Asansör bakım firmaları için periyodik bakım planı, asansör envanteri, arıza takibi ve saha ekibi yönetimi. 30 gün ücretsiz deneyin.',
   keywords: ['saha servis yönetimi', 'asansör bakım programı', 'iş takip sistemi', 'teknik servis programı', 'qr barkod sistemi', 'stok takip programı', 'bakım yazılımı', 'saas', 'periyodik bakım', 'asansör', 'teknik servis', 'fixlog', 'fix', 'log', 'fixlog.co', 'fixlog.com', 'asansör bakım', 'elf asansör', 'elevator', 'lift', 'yolcu asansörü', 'asansör parçası', 'uzkan tuna', 'türkiye asansör', 'istanbul asansör', 'asansör firmaları'],
   authors: [{ name: 'FixLog.co' }],
   creator: 'FixLog.co',
@@ -26,20 +26,20 @@ export const metadata: Metadata = {
   openGraph: {
     type: 'website',
     url: 'https://fixlog.co',
-    title: 'FixLog.co | Saha Operasyonlarınızı Dijitalleştirin',
-    description: 'Personelinizi, iş emirlerinizi ve müşteri ağınızı tek ekranda birleştirin. Uygulama indirmeden, sadece tarayıcınızdan yönetin.',
+    title: 'Asansör Bakım Programı | FixLog.co',
+    description: 'Asansör bakım planı, arıza takibi, envanter ve saha ekibi yönetimi için sektör odaklı yazılım.',
     siteName: 'FixLog.co',
     images: [{
       url: 'https://fixlog.co/icons/icon-512x512.png', // Büyük ve net logonu çeker
       width: 512,
       height: 512,
-      alt: 'FixLog.co Saha ve İş Takip Sistemi'
+      alt: 'FixLog.co Saha ve İş Yönetim Sistemi'
     }],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'FixLog.co | Saha ve İş Takip Sistemi',
-    description: 'Saha servis süreçlerinizi tek ekranda toplayın. İşletmenizi uçtan uca, sıfır maliyet kaybıyla yönetin.',
+    title: 'Asansör Bakım Programı | FixLog.co',
+    description: 'Asansör bakım firmaları için planlama, envanter ve saha operasyonları tek platformda.',
     images: ['https://fixlog.co/icons/icon-512x512.png'],
   },
 

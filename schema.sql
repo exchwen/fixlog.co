@@ -17,6 +17,13 @@ CREATE TABLE IF NOT EXISTS companies (
     subscription_status TEXT DEFAULT 'trialing',
     trial_ends_at TEXT,
     billing_cycle_anchor TEXT,
+    billing_interval TEXT NOT NULL DEFAULT 'monthly',
+    pending_billing_interval TEXT,
+    billing_period_start TEXT,
+    pending_prorata_amount REAL NOT NULL DEFAULT 0,
+    pending_prorata_tier TEXT,
+    custom_monthly_price REAL,
+    custom_annual_price REAL,
     custom_base_price REAL,
     custom_per_asset_price REAL,
     referral_code TEXT UNIQUE,
@@ -91,6 +98,7 @@ CREATE TABLE IF NOT EXISTS assets (
     last_collection_date TEXT,
     region TEXT,
     maintenance_load_units REAL DEFAULT 1,
+    elevator_count INTEGER NOT NULL DEFAULT 1,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -235,12 +243,29 @@ CREATE TABLE IF NOT EXISTS company_rewards (
     company_slug TEXT PRIMARY KEY,
     free_months_balance INTEGER DEFAULT 0,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);-- 19. Firma Ayarlarý
+);
+
+-- 19. Firma Ayarlarï¿½
 CREATE TABLE IF NOT EXISTS company_settings (
     company_slug TEXT PRIMARY KEY,
     maintenance_contract_template TEXT,
     masgsm_credentials_encrypted TEXT,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS consent_records (
+    id TEXT PRIMARY KEY,
+    subject_type TEXT NOT NULL,
+    subject_id TEXT,
+    company_slug TEXT,
+    consent_type TEXT NOT NULL,
+    consent_version TEXT NOT NULL,
+    accepted INTEGER NOT NULL,
+    accepted_at TEXT,
+    ip_address TEXT,
+    user_agent TEXT,
+    source TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 -- 20. Masterboss Giriþ Denemeleri

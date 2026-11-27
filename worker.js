@@ -1,3 +1,5 @@
+import { calculateProratedUpgrade, getPlanPrice, getPricingTier, PRICING_TIERS } from "./lib/pricing.mjs";
+
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -68,6 +70,103 @@ var worker_default = {
         return null;
       }
     }, "safeFirst");
+    const getElevatorCount = async (slug) => {
+      const result = await env.DB.prepare(`
+        SELECT COALESCE(SUM(
+          CASE
+            WHEN CAST(COALESCE(elevator_count, 1) AS INTEGER) > 0
+            THEN CAST(COALESCE(elevator_count, 1) AS INTEGER)
+            ELSE 1
+          END
+        ), 0) AS total
+        FROM assets
+        WHERE company_slug = ?
+      `).bind(slug || "").first();
+      return Number(result?.total || 0);
+    };
+    const normalizeElevatorCount = (value) => {
+      const count = value === undefined || value === null || value === "" ? 1 : Number(value);
+      return Number.isSafeInteger(count) && count > 0 ? count : null;
+    };
+    const checkPlanUpgrade = async (slug, currentCount, proposedCount, accepted) => {
+      const currentTier = getPricingTier(currentCount);
+      const nextTier = getPricingTier(proposedCount);
+      if (proposedCount < currentCount || currentTier.id === nextTier.id) return { allowed: true };
+      const company = await env.DB.prepare(
+        "SELECT subscription_status, billing_interval, billing_period_start, billing_cycle_anchor, custom_monthly_price, custom_annual_price FROM companies WHERE slug = ?"
+      ).bind(slug || "").first();
+      if (!company) {
+        return {
+          response: new Response(JSON.stringify({ success: false, error: "Firma bulunamadı." }), { status: 404, headers: corsHeaders })
+        };
+      }
+      const interval = company?.billing_interval === "annual" ? "annual" : "monthly";
+      const nextPrice = getPlanPrice(proposedCount, interval);
+      const monthlyPrice = nextTier.id === "custom" ? Number(company?.custom_monthly_price || 0) : nextPrice.monthlyPrice;
+      const annualPrice = nextTier.id === "custom" ? Number(company?.custom_annual_price || 0) : nextPrice.annualPrice;
+      if (nextTier.id === "custom" && (monthlyPrice <= 0 || annualPrice <= 0)) {
+        return {
+          response: new Response(JSON.stringify({
+            success: false,
+            code: "CUSTOM_PRICING_REQUIRED",
+            error: "500 ve üzeri asansör için özel fiyat teklifi alın. Bu asansör kaydedilmedi.",
+            elevatorCount: proposedCount
+          }), { status: 409, headers: corsHeaders })
+        };
+      }
+      let prorataAmount = 0;
+      if (currentCount > 0 && interval === "annual" && company?.subscription_status === "active") {
+        const periodStart = Date.parse(company.billing_period_start || "");
+        const periodEnd = Date.parse(company.billing_cycle_anchor || "");
+        const now = Date.now();
+        if (!Number.isFinite(periodStart) || !Number.isFinite(periodEnd) || periodEnd <= now || periodEnd <= periodStart) {
+          return {
+            response: new Response(JSON.stringify({
+              success: false,
+              code: "PRORATION_PERIOD_UNAVAILABLE",
+              error: "Yıllık plan yükseltmesi için dönem bilgisi bulunamadı. Destek ekibiyle iletişime geçin."
+            }), { status: 409, headers: corsHeaders })
+          };
+        }
+        const remainingDays = Math.ceil((periodEnd - now) / 86400000);
+        const periodDays = Math.ceil((periodEnd - periodStart) / 86400000);
+        if (nextTier.id === "custom") {
+          const previousAnnualPrice = Number(getPlanPrice(currentCount, "annual").annualPrice || 0);
+          prorataAmount = Math.round(Math.max(0, annualPrice - previousAnnualPrice) * Math.min(remainingDays, periodDays) / periodDays);
+        } else {
+          prorataAmount = calculateProratedUpgrade(currentCount, proposedCount, remainingDays, periodDays);
+        }
+      }
+      if (!accepted) {
+        return {
+          response: new Response(JSON.stringify({
+            success: false,
+            code: "PLAN_UPGRADE_REQUIRED",
+            currentCount,
+            proposedCount,
+            previousTier: currentTier.id,
+            nextTier: nextTier.id,
+            billingInterval: interval,
+            monthlyPrice,
+            annualPrice,
+            prorataAmount,
+            error: "Yeni fiyat planını onaylamanız gerekiyor. Asansör henüz kaydedilmedi."
+          }), { status: 409, headers: corsHeaders })
+        };
+      }
+      return {
+        allowed: true,
+        pendingProrataAmount: prorataAmount,
+        pendingProrataTier: nextTier.id
+      };
+    };
+    const saveAcceptedPlanUpgrade = async (slug, planCheck) => {
+      if (planCheck?.pendingProrataAmount > 0) {
+        await env.DB.prepare(
+          "UPDATE companies SET pending_prorata_amount = COALESCE(pending_prorata_amount, 0) + ?, pending_prorata_tier = ? WHERE slug = ?"
+        ).bind(planCheck.pendingProrataAmount, planCheck.pendingProrataTier, slug || "").run();
+      }
+    };
     const hashPassword = /* @__PURE__ */ __name(async (password) => {
       if (!env.JWT_SECRET)
         throw new Error("Kritik: Sistemde JWT_SECRET tan\u0131ml\u0131 de\u011Fil!");
@@ -477,19 +576,23 @@ auth_key=${PUSHER_KEY}&auth_timestamp=${timestamp}&auth_version=${authVersion}&b
         return new Response(JSON.stringify(authResponse), { headers: corsHeaders });
       }
       if (url.pathname === "/register" && method === "POST") {
-        const { idToken, companyName, sector, slug, referredByCode } = await request.json();
+        const { idToken, companyName, sector, slug, referredByCode, legalAccepted, legalAcceptedAt, billingInterval } = await request.json();
         const firebaseUser = await verifyFirebaseIdToken(idToken);
         if (!firebaseUser) return new Response(JSON.stringify({ error: "Firebase oturumu doğrulanamadı. Yeniden giriş yapın." }), { status: 401, headers: corsHeaders });
         const uid = firebaseUser.user_id || firebaseUser.sub;
         if (!uid || typeof uid !== "string" || uid.trim() === "") {
           return new Response(JSON.stringify({ error: "Oturum bilgisi eksik. L\xFCtfen tekrar giri\u015F yap\u0131n." }), { status: 400, headers: corsHeaders });
         }
+        if (legalAccepted !== true) {
+          return new Response(JSON.stringify({ error: "Kullanım Koşullarını ve KVKK Aydınlatma Metni'ni kabul etmelisiniz." }), { status: 400, headers: corsHeaders });
+        }
         const existing = await safeFirst(env.DB.prepare("SELECT slug, referral_code FROM companies WHERE owner_uid = ?").bind(uid.trim()));
         if (existing) {
           return new Response(JSON.stringify({ success: true, slug: existing.slug, refCode: existing.referral_code, existing: true }), { headers: corsHeaders });
         }
         const trialEndsAt = /* @__PURE__ */ new Date();
-        trialEndsAt.setDate(trialEndsAt.getDate() + 14);
+        trialEndsAt.setDate(trialEndsAt.getDate() + 30);
+        const selectedBillingInterval = billingInterval === "annual" ? "annual" : "monthly";
         const safeSlugPrefix = slug ? slug.substring(0, 4) : "COMP";
         const refCode = (safeSlugPrefix + Math.floor(1e3 + Math.random() * 9e3)).toUpperCase();
         let referredById = null;
@@ -503,8 +606,8 @@ auth_key=${PUSHER_KEY}&auth_timestamp=${timestamp}&auth_version=${authVersion}&b
           await env.DB.prepare(`
                     INSERT INTO companies (
                         owner_uid, company_name, slug, sector, owner_name, 
-                        subscription_status, trial_ends_at, referral_code, referred_by_id
-                    ) VALUES (?, ?, ?, ?, ?, 'trialing', ?, ?, ?)
+                        subscription_status, trial_ends_at, billing_interval, referral_code, referred_by_id
+                    ) VALUES (?, ?, ?, ?, ?, 'trialing', ?, ?, ?, ?)
                 `).bind(
             uid.trim(),
             companyName || "",
@@ -512,6 +615,7 @@ auth_key=${PUSHER_KEY}&auth_timestamp=${timestamp}&auth_version=${authVersion}&b
             sector || "",
             firebaseUser.name || firebaseUser.email || "Y\xF6netici",
             trialEndsAt.toISOString(),
+            selectedBillingInterval,
             refCode,
             referredById
           ).run();
@@ -522,44 +626,87 @@ auth_key=${PUSHER_KEY}&auth_timestamp=${timestamp}&auth_version=${authVersion}&b
           }
           throw e;
         }
+        try {
+          await env.DB.prepare(`
+            INSERT OR REPLACE INTO consent_records
+            (id, subject_type, subject_id, company_slug, consent_type, consent_version, accepted, accepted_at, ip_address, user_agent, source)
+            VALUES (?, 'company_owner', ?, ?, 'terms_and_kvkk', '2026-11-27', 1, ?, ?, ?, 'registration')
+          `).bind(
+            crypto.randomUUID(),
+            uid.trim(),
+            slug || "",
+            typeof legalAcceptedAt === "string" ? legalAcceptedAt : new Date().toISOString(),
+            request.headers.get("CF-Connecting-IP") || "",
+            request.headers.get("User-Agent") || ""
+          ).run();
+        } catch (e) {
+          console.error("Consent kaydı oluşturulamadı:", e);
+        }
         return new Response(JSON.stringify({ success: true, refCode }), { headers: corsHeaders });
+      }
+      if (url.pathname === "/set-billing-interval" && method === "POST") {
+        const { slug, billingInterval } = await request.json();
+        if (billingInterval !== "monthly" && billingInterval !== "annual") {
+          return new Response(JSON.stringify({ success: false, error: "Fatura dönemi aylık veya yıllık olmalıdır." }), { status: 400, headers: corsHeaders });
+        }
+        const company = await safeFirst(env.DB.prepare(
+          "SELECT subscription_status, billing_cycle_anchor FROM companies WHERE slug = ?"
+        ).bind(slug || ""));
+        if (!company) {
+          return new Response(JSON.stringify({ success: false, error: "Firma bulunamadı." }), { status: 404, headers: corsHeaders });
+        }
+        const hasCurrentPeriod = company.subscription_status === "active"
+          && Number.isFinite(Date.parse(company.billing_cycle_anchor || ""))
+          && Date.parse(company.billing_cycle_anchor) > Date.now();
+        if (hasCurrentPeriod) {
+          await env.DB.prepare("UPDATE companies SET pending_billing_interval = ? WHERE slug = ?").bind(billingInterval, slug || "").run();
+        } else {
+          await env.DB.prepare("UPDATE companies SET billing_interval = ?, pending_billing_interval = NULL WHERE slug = ?").bind(billingInterval, slug || "").run();
+        }
+        return new Response(JSON.stringify({
+          success: true,
+          billingInterval: hasCurrentPeriod ? company.billing_interval : billingInterval,
+          pendingBillingInterval: hasCurrentPeriod ? billingInterval : null,
+          effectiveAt: hasCurrentPeriod ? company.billing_cycle_anchor : null
+        }), { headers: corsHeaders });
       }
       if (url.pathname === "/get-billing-info" && method === "GET") {
         const slug = url.searchParams.get("slug");
-        const company = await safeFirst(env.DB.prepare("SELECT subscription_status, custom_base_price, free_months_balance, has_masterboss_gift FROM companies WHERE slug = ?").bind(slug || ""));
-        const assets = await safeFirst(env.DB.prepare("SELECT COUNT(*) as total FROM assets WHERE company_slug = ?").bind(slug || ""));
-        const reward = await safeFirst(env.DB.prepare("SELECT free_months_balance, has_masterboss_gift FROM company_rewards WHERE company_slug = ?").bind(slug || ""));
-        const assetCount = assets?.total || 0;
+        const company = await env.DB.prepare("SELECT subscription_status, billing_interval, pending_billing_interval, billing_cycle_anchor, billing_period_start, pending_prorata_amount, pending_prorata_tier, custom_monthly_price, custom_annual_price, free_months_balance, has_masterboss_gift FROM companies WHERE slug = ?").bind(slug || "").first();
+        if (!company) {
+          return new Response(JSON.stringify({ success: false, error: "Firma bulunamadı." }), { status: 404, headers: corsHeaders });
+        }
+        const assetCount = await getElevatorCount(slug || "");
         const freeMonths = company?.free_months_balance || 0;
         const hasMasterbossGift = company?.has_masterboss_gift || 0;
-        const sysSettings = await safeAll(env.DB.prepare("SELECT * FROM system_settings"));
-        let globalBase = 3e3;
-        let globalAsset = 50;
-        sysSettings.forEach((s) => {
-          if (s.key === "global_base_price")
-            globalBase = Number(s.value);
-          if (s.key === "global_asset_price")
-            globalAsset = Number(s.value);
-        });
-        const basePrice = company?.custom_base_price !== null && company?.custom_base_price !== void 0 ? company.custom_base_price : globalBase;
-        const assetUnitPrice = company?.custom_per_asset_price !== null && company?.custom_per_asset_price !== void 0 ? company.custom_per_asset_price : globalAsset;
-        let totalAmount = basePrice + assetCount * assetUnitPrice;
+        const billingInterval = company?.billing_interval === "annual" ? "annual" : "monthly";
+        const pricing = getPlanPrice(assetCount, billingInterval);
+        const monthlyPrice = pricing.id === "custom" ? Number(company?.custom_monthly_price || 0) || null : pricing.monthlyPrice;
+        const annualPrice = pricing.id === "custom" ? Number(company?.custom_annual_price || 0) || null : pricing.annualPrice;
+        const monthlyEquivalent = pricing.id === "custom" ? monthlyPrice : pricing.monthlyEquivalent;
+        const selectedPrice = billingInterval === "annual" ? annualPrice : monthlyPrice;
+        let totalAmount = assetCount === 0 || hasMasterbossGift ? 0 : selectedPrice;
         let discountApplied = false;
-        if (freeMonths > 0) {
-          if (hasMasterbossGift) {
-            totalAmount = 0;
-          } else {
-            totalAmount = assetCount * assetUnitPrice;
-          }
+        if (freeMonths > 0 && assetCount > 0 && !hasMasterbossGift && monthlyEquivalent !== null) {
+          totalAmount = Math.max(0, totalAmount - monthlyEquivalent);
           discountApplied = true;
         }
         return new Response(JSON.stringify({
           success: true,
           status: company?.subscription_status || "unknown",
           assetCount,
-          basePrice,
-          assetPrice: assetCount * assetUnitPrice,
+          billingInterval,
+          pendingBillingInterval: company?.pending_billing_interval || null,
+          tier: pricing.id,
+          basePrice: monthlyEquivalent,
+          assetPrice: 0,
           totalAmount,
+          monthlyPrice: assetCount ? monthlyPrice : 0,
+          annualPrice: assetCount ? annualPrice : 0,
+          annualSavings: pricing.annualSavings,
+          requiresCustomQuote: pricing.id === "custom",
+          pendingProrataAmount: Number(company?.pending_prorata_amount || 0),
+          pendingProrataTier: company?.pending_prorata_tier || null,
           freeMonthsBalance: freeMonths,
           discountApplied
         }), { headers: corsHeaders });
@@ -688,7 +835,7 @@ auth_key=${PUSHER_KEY}&auth_timestamp=${timestamp}&auth_version=${authVersion}&b
           pendingMaterialRequests,
           allMaterialRequests
         ] = await Promise.all([
-          safeFirst(env.DB.prepare("SELECT company_name, sector, owner_name, address, tax_info, phone, landline_phone, emergency_phone, whatsapp_phone, website, logo, subscription_status, custom_base_price, custom_per_asset_price, referral_code, trial_ends_at, billing_cycle_anchor, free_months_balance, has_masterboss_gift, work_days, autopilot_daily_capacity_units FROM companies WHERE slug = ?").bind(slug || "")),
+          safeFirst(env.DB.prepare("SELECT company_name, sector, owner_name, address, tax_info, phone, landline_phone, emergency_phone, whatsapp_phone, website, logo, subscription_status, custom_base_price, custom_per_asset_price, custom_monthly_price, custom_annual_price, referral_code, trial_ends_at, billing_cycle_anchor, billing_interval, pending_billing_interval, billing_period_start, pending_prorata_amount, pending_prorata_tier, free_months_balance, has_masterboss_gift, work_days, autopilot_daily_capacity_units FROM companies WHERE slug = ?").bind(slug || "")),
           safeFirst(env.DB.prepare("SELECT free_months_balance, has_masterboss_gift FROM company_rewards WHERE company_slug = ?").bind(slug || "")),
           safeFirst(env.DB.prepare("SELECT COUNT(*) as total FROM jobs WHERE company_slug = ?").bind(slug || "")),
           safeFirst(env.DB.prepare("SELECT COUNT(*) as total FROM staff WHERE company_slug = ?").bind(slug || "")),
@@ -716,6 +863,7 @@ auth_key=${PUSHER_KEY}&auth_timestamp=${timestamp}&auth_version=${authVersion}&b
         const totalIncome = income?.total || 0;
         const totalExpense = expense?.total || 0;
         const totalAssetsNum = statsAsset?.total || 0;
+        const totalElevatorsNum = await getElevatorCount(slug || "");
         const totalStaffNum = statsStaff?.total || 0;
         let growthAdvice = null;
         if (totalStaffNum > 0) {
@@ -753,12 +901,17 @@ auth_key=${PUSHER_KEY}&auth_timestamp=${timestamp}&auth_version=${authVersion}&b
           trial_ends_at: company?.trial_ends_at,
           // 🚀 YENİ: Kalan gün hesabı için
           billing_cycle_anchor: company?.billing_cycle_anchor,
+          billing_interval: company?.billing_interval === "annual" ? "annual" : "monthly",
+          pending_billing_interval: company?.pending_billing_interval || null,
+          billing_period_start: company?.billing_period_start,
+          pending_prorata_amount: Number(company?.pending_prorata_amount || 0),
+          pending_prorata_tier: company?.pending_prorata_tier || null,
+          elevator_count: totalElevatorsNum,
           // 🚀 YENİ: Fatura kesim tarihi
           custom_base_price: company?.custom_base_price,
           custom_per_asset_price: company?.custom_per_asset_price,
-          // Frontend'in hesaplama yapabilmesi için global fiyatları da gönderiyoruz
-          global_base_price: (await safeFirst(env.DB.prepare("SELECT value FROM system_settings WHERE key = 'global_base_price'")))?.value || 3e3,
-          global_asset_price: (await safeFirst(env.DB.prepare("SELECT value FROM system_settings WHERE key = 'global_asset_price'")))?.value || 50,
+          custom_monthly_price: company?.custom_monthly_price,
+          custom_annual_price: company?.custom_annual_price,
           free_months_balance: company?.free_months_balance || 0,
           has_masterboss_gift: company?.has_masterboss_gift || 0,
           // Masterboss hediye bayrağı
@@ -870,6 +1023,8 @@ auth_key=${PUSHER_KEY}&auth_timestamp=${timestamp}&auth_version=${authVersion}&b
           dashboardData.referral_code = undefined;
           dashboardData.custom_base_price = undefined;
           dashboardData.custom_per_asset_price = undefined;
+          dashboardData.custom_monthly_price = undefined;
+          dashboardData.custom_annual_price = undefined;
           dashboardData.free_months_balance = undefined;
           dashboardData.has_masterboss_gift = undefined;
           dashboardData.stats = [];
@@ -1499,9 +1654,17 @@ L\xFCtfen detaylar\u0131 kontrol edin.`;
       }
       if (url.pathname === "/add-asset" && method === "POST") {
         const data = await request.json();
+        const slug = data.slug || "";
+        const elevatorCount = normalizeElevatorCount(data.elevator_count);
+        if (elevatorCount === null) {
+          return new Response(JSON.stringify({ success: false, error: "Asansör adedi en az 1 olan tam sayı olmalıdır." }), { status: 400, headers: corsHeaders });
+        }
+        const currentElevatorCount = await getElevatorCount(slug);
+        const planCheck = await checkPlanUpgrade(slug, currentElevatorCount, currentElevatorCount + elevatorCount, data.acceptPlanUpgrade === true);
+        if (planCheck.response) return planCheck.response;
         let finalCustomerId = data.customerId || data.customer_id;
         if (finalCustomerId === "NEW" && data.newCustomer && data.newCustomer.name) {
-          const insertCust = await env.DB.prepare("INSERT INTO customers (company_slug, name, contact, address, tax_info) VALUES (?, ?, ?, ?, ?) RETURNING id").bind(data.slug || "", data.newCustomer.name, data.newCustomer.contact || "", data.newCustomer.address || "", data.newCustomer.taxInfo || data.newCustomer.tax_info || "").run();
+          const insertCust = await env.DB.prepare("INSERT INTO customers (company_slug, name, contact, address, tax_info) VALUES (?, ?, ?, ?, ?) RETURNING id").bind(slug, data.newCustomer.name, data.newCustomer.contact || "", data.newCustomer.address || "", data.newCustomer.taxInfo || data.newCustomer.tax_info || "").run();
           finalCustomerId = insertCust.results && insertCust.results.length > 0 ? insertCust.results[0].id : null;
         }
         const maintenanceFee = Number(data.maintenanceFee || data.maintenance_fee || 0);
@@ -1516,7 +1679,6 @@ L\xFCtfen detaylar\u0131 kontrol edin.`;
         const capacity = data.capacity || "";
         const stopsCount = data.stops_count || "";
         const elevatorSpeed = data.elevator_speed || "";
-        const elevatorCount = data.elevator_count || "1";
 
         await env.DB.prepare(`
             INSERT INTO assets (
@@ -1525,11 +1687,12 @@ L\xFCtfen detaylar\u0131 kontrol edin.`;
                 elevator_type, capacity, stops_count, elevator_speed, elevator_count
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).bind(
-          data.slug || "", data.name || "", data.location || "", data.apartmentName || "", assetDetails,
+          slug, data.name || "", data.location || "", data.apartmentName || "", assetDetails,
           finalCustomerId === "NEW" || !finalCustomerId || finalCustomerId === "" ? null : finalCustomerId,
           finalUuid, maintenanceFee, maintenancePeriod, routeStaffId === "" ? null : routeStaffId, data.region || "", loadUnits,
           elevatorType, capacity, stopsCount, elevatorSpeed, elevatorCount
         ).run();
+        await saveAcceptedPlanUpgrade(slug, planCheck);
         return new Response(JSON.stringify({ success: true }), { headers: corsHeaders });
       }
 
@@ -1539,6 +1702,7 @@ L\xFCtfen detaylar\u0131 kontrol edin.`;
         if (!currentAsset) {
           return new Response(JSON.stringify({ error: "Varlık bulunamadı" }), { status: 404, headers: corsHeaders });
         }
+        const slug = data.slug || "";
         const name = data.name !== void 0 ? data.name : currentAsset.name;
         const location = data.location !== void 0 ? data.location : currentAsset.location;
         const apartmentName = data.apartmentName !== void 0 ? data.apartmentName : currentAsset.apartmentName || currentAsset.apartment_name;
@@ -1557,7 +1721,15 @@ L\xFCtfen detaylar\u0131 kontrol edin.`;
         const capacity = data.capacity !== void 0 ? data.capacity : currentAsset.capacity;
         const stopsCount = data.stops_count !== void 0 ? data.stops_count : currentAsset.stops_count;
         const elevatorSpeed = data.elevator_speed !== void 0 ? data.elevator_speed : currentAsset.elevator_speed;
-        const elevatorCount = data.elevator_count !== void 0 ? data.elevator_count : currentAsset.elevator_count;
+        const elevatorCount = normalizeElevatorCount(data.elevator_count !== void 0 ? data.elevator_count : currentAsset.elevator_count);
+        if (elevatorCount === null) {
+          return new Response(JSON.stringify({ success: false, error: "Asansör adedi en az 1 olan tam sayı olmalıdır." }), { status: 400, headers: corsHeaders });
+        }
+        const currentElevatorCount = await getElevatorCount(slug);
+        const oldAssetElevatorCount = normalizeElevatorCount(currentAsset.elevator_count) || 1;
+        const proposedElevatorCount = currentElevatorCount - oldAssetElevatorCount + elevatorCount;
+        const planCheck = await checkPlanUpgrade(slug, currentElevatorCount, proposedElevatorCount, data.acceptPlanUpgrade === true);
+        if (planCheck.response) return planCheck.response;
 
         await env.DB.prepare(`
             UPDATE assets SET 
@@ -1573,6 +1745,7 @@ L\xFCtfen detaylar\u0131 kontrol edin.`;
           elevatorType, capacity, stopsCount, elevatorSpeed, elevatorCount,
           data.id, data.slug || ""
         ).run();
+        await saveAcceptedPlanUpgrade(slug, planCheck);
         return new Response(JSON.stringify({ success: true }), { headers: corsHeaders });
       }
       if (url.pathname === "/delete-asset" && method === "POST") {
@@ -1582,14 +1755,27 @@ L\xFCtfen detaylar\u0131 kontrol edin.`;
       }
       if (url.pathname === "/add-customer" && method === "POST") {
         const data = await request.json();
-        const impW = data.importance_weight != null && !isNaN(Number(data.importance_weight)) && Number(data.importance_weight) >= 0.1 ? Number(data.importance_weight) : 1;
-        const insertCust = await env.DB.prepare("INSERT INTO customers (company_slug, name, contact, address, tax_info, importance_weight) VALUES (?, ?, ?, ?, ?, ?) RETURNING id").bind(data.slug || "", data.name || "", data.contact || "", data.address || "", data.taxInfo || data.tax_info || "", impW).run();
-        const newCustId = insertCust.results && insertCust.results.length > 0 ? insertCust.results[0].id : null;
+        const slug = data.slug || "";
         const finalAssetAction = data.linked_asset_id || data.assetAction;
+        let planCheck = null;
+        let newAssetElevatorCount = null;
         if (finalAssetAction === "NEW" && data.newAsset && data.newAsset.name) {
-          await env.DB.prepare("INSERT INTO assets (company_slug, name, location, apartmentName, asset_details, customer_id) VALUES (?, ?, ?, ?, ?, ?)").bind(data.slug || "", data.newAsset.name, data.newAsset.location || "", data.newAsset.apartmentName || "", data.newAsset.deviceDetails || "", newCustId).run();
+          newAssetElevatorCount = normalizeElevatorCount(data.newAsset.elevator_count);
+          if (newAssetElevatorCount === null) {
+            return new Response(JSON.stringify({ success: false, error: "Asansör adedi en az 1 olan tam sayı olmalıdır." }), { status: 400, headers: corsHeaders });
+          }
+          const currentElevatorCount = await getElevatorCount(slug);
+          planCheck = await checkPlanUpgrade(slug, currentElevatorCount, currentElevatorCount + newAssetElevatorCount, data.acceptPlanUpgrade === true);
+          if (planCheck.response) return planCheck.response;
+        }
+        const impW = data.importance_weight != null && !isNaN(Number(data.importance_weight)) && Number(data.importance_weight) >= 0.1 ? Number(data.importance_weight) : 1;
+        const insertCust = await env.DB.prepare("INSERT INTO customers (company_slug, name, contact, address, tax_info, importance_weight) VALUES (?, ?, ?, ?, ?, ?) RETURNING id").bind(slug, data.name || "", data.contact || "", data.address || "", data.taxInfo || data.tax_info || "", impW).run();
+        const newCustId = insertCust.results && insertCust.results.length > 0 ? insertCust.results[0].id : null;
+        if (finalAssetAction === "NEW" && data.newAsset && data.newAsset.name) {
+          await env.DB.prepare("INSERT INTO assets (company_slug, name, location, apartmentName, asset_details, customer_id, elevator_count) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(slug, data.newAsset.name, data.newAsset.location || "", data.newAsset.apartmentName || "", data.newAsset.deviceDetails || "", newCustId, newAssetElevatorCount).run();
+          await saveAcceptedPlanUpgrade(slug, planCheck);
         } else if (finalAssetAction && finalAssetAction !== "NONE" && finalAssetAction !== "NEW") {
-          await env.DB.prepare("UPDATE assets SET customer_id = ? WHERE id = ? AND company_slug = ?").bind(newCustId, finalAssetAction, data.slug || "").run();
+          await env.DB.prepare("UPDATE assets SET customer_id = ? WHERE id = ? AND company_slug = ?").bind(newCustId, finalAssetAction, slug).run();
         }
         return new Response(JSON.stringify({ success: true }), { headers: corsHeaders });
       }
@@ -1605,10 +1791,18 @@ L\xFCtfen detaylar\u0131 kontrol edin.`;
         return new Response(JSON.stringify({ success: true }), { headers: corsHeaders });
       }
       if (url.pathname === "/bulk-import" && method === "POST") {
-        const { slug, items } = await request.json();
-        if (!items || !items.length) {
+        const { slug, items, acceptPlanUpgrade } = await request.json();
+        if (!Array.isArray(items) || !items.length) {
           return new Response(JSON.stringify({ error: "Veri bulunamad\u0131" }), { status: 400, headers: corsHeaders });
         }
+        const elevatorCounts = items.map((item) => normalizeElevatorCount(item.elevator_count));
+        if (elevatorCounts.some((count) => count === null)) {
+          return new Response(JSON.stringify({ success: false, error: "İçe aktarılan asansör adetleri en az 1 olan tam sayı olmalıdır." }), { status: 400, headers: corsHeaders });
+        }
+        const currentElevatorCount = await getElevatorCount(slug || "");
+        const importedElevatorCount = elevatorCounts.reduce((total, count) => total + count, 0);
+        const planCheck = await checkPlanUpgrade(slug || "", currentElevatorCount, currentElevatorCount + importedElevatorCount, acceptPlanUpgrade === true);
+        if (planCheck.response) return planCheck.response;
         const generateCustKey = /* @__PURE__ */ __name((name) => {
           return name ? name.toLowerCase().trim() : "";
         }, "generateCustKey");
@@ -1622,7 +1816,8 @@ L\xFCtfen detaylar\u0131 kontrol edin.`;
         });
         const newCustomerStatements = [];
         const uniqueNewCustomers = /* @__PURE__ */ new Set();
-        for (const item of items) {
+        for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
+          const item = items[itemIndex];
           const custName = item.customerName ? item.customerName.trim() : null;
           if (custName) {
             const key = generateCustKey(custName);
@@ -1652,7 +1847,8 @@ L\xFCtfen detaylar\u0131 kontrol edin.`;
           });
         }
         const assetStatements = [];
-        for (const item of items) {
+        for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
+          const item = items[itemIndex];
           const custName = item.customerName ? item.customerName.trim() : null;
           const mappedCustomerId = custName ? customerMap[generateCustKey(custName)] : null;
           const assetName = item.assetType || "Bilinmeyen Cihaz";
@@ -1664,7 +1860,7 @@ L\xFCtfen detaylar\u0131 kontrol edin.`;
           const maintenanceFee = item.maintenanceFee ? Number(item.maintenanceFee) : 0;
           const region = item.district || item.region || item.ilce || "";
           assetStatements.push(
-            env.DB.prepare("INSERT INTO assets (company_slug, name, location, apartmentName, asset_details, customer_id, uuid, maintenance_period, maintenance_fee, region) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(slug, assetName, location, apartmentName, details, mappedCustomerId, uuid, maintenancePeriod, maintenanceFee, region)
+            env.DB.prepare("INSERT INTO assets (company_slug, name, location, apartmentName, asset_details, customer_id, uuid, maintenance_period, maintenance_fee, region, elevator_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(slug, assetName, location, apartmentName, details, mappedCustomerId, uuid, maintenancePeriod, maintenanceFee, region, elevatorCounts[itemIndex])
           );
         }
         if (assetStatements.length > 0) {
@@ -1674,6 +1870,7 @@ L\xFCtfen detaylar\u0131 kontrol edin.`;
             await env.DB.batch(chunk);
           }
         }
+        await saveAcceptedPlanUpgrade(slug || "", planCheck);
         return new Response(JSON.stringify({ success: true, importedCount: assetStatements.length }), { headers: corsHeaders });
       }
       if (url.pathname === "/get-archived-messages" && method === "GET") {
@@ -2100,9 +2297,11 @@ ${locText}`;
         return new Response(JSON.stringify({ success: true }), { headers: corsHeaders });
       }
       if (url.pathname === "/public/report-fault" && method === "POST") {
-        const { uuid, company_slug, name, phone, description } = await request.json();
+        const { uuid, company_slug, name, phone, description, kvkkAccepted } = await request.json();
         if (typeof uuid !== "string" || typeof company_slug !== "string" || !uuid || !company_slug)
           return new Response("Bad Request", { status: 400, headers: corsHeaders });
+        if (kvkkAccepted !== true)
+          return new Response(JSON.stringify({ error: "KVKK Aydınlatma Metni onayı gereklidir." }), { status: 400, headers: corsHeaders });
         if ([name, phone, description].some((value) => value != null && (typeof value !== "string" || value.length > 2000)))
           return new Response(JSON.stringify({ error: "Form alanlarından biri geçersiz veya çok uzun." }), { status: 400, headers: corsHeaders });
         const asset = await safeFirst(env.DB.prepare("SELECT id, company_slug, name, location, apartmentName FROM assets WHERE uuid = ?").bind(uuid));
@@ -2370,24 +2569,19 @@ Otomatik olarak size atand\u0131!`,
       if (url.pathname === "/masterboss-data" && method === "GET") {
         if (!await verifyMasterboss(request))
           return new Response(JSON.stringify({ error: "Yetkisiz i\u015Flem!" }), { status: 403, headers: corsHeaders });
-        const sysSettings = await safeAll(env.DB.prepare("SELECT * FROM system_settings"));
-        let globalPricing = { base: 3e3, asset: 50 };
-        sysSettings.forEach((s) => {
-          if (s.key === "global_base_price")
-            globalPricing.base = Number(s.value);
-          if (s.key === "global_asset_price")
-            globalPricing.asset = Number(s.value);
-        });
+        const globalPricing = { tiers: PRICING_TIERS };
         const companies = await safeAll(env.DB.prepare(`
           SELECT c.*,
                  COALESCE(staff_counts.total_staff, 0) as total_staff,
                  COALESCE(asset_counts.total_assets, 0) as total_assets,
+                 COALESCE(elevator_counts.total_elevators, 0) as total_elevators,
                  COALESCE(customer_counts.total_customers, 0) as total_customers,
                  COALESCE(job_counts.total_jobs, 0) as total_jobs,
                  COALESCE(stock_counts.total_stock, 0) as total_stock
           FROM companies c
           LEFT JOIN (SELECT company_slug, COUNT(*) as total_staff FROM staff GROUP BY company_slug) staff_counts ON staff_counts.company_slug = c.slug
           LEFT JOIN (SELECT company_slug, COUNT(*) as total_assets FROM assets GROUP BY company_slug) asset_counts ON asset_counts.company_slug = c.slug
+          LEFT JOIN (SELECT company_slug, SUM(CASE WHEN CAST(COALESCE(elevator_count, 1) AS INTEGER) > 0 THEN CAST(COALESCE(elevator_count, 1) AS INTEGER) ELSE 1 END) as total_elevators FROM assets GROUP BY company_slug) elevator_counts ON elevator_counts.company_slug = c.slug
           LEFT JOIN (SELECT company_slug, COUNT(*) as total_customers FROM customers GROUP BY company_slug) customer_counts ON customer_counts.company_slug = c.slug
           LEFT JOIN (SELECT company_slug, COUNT(*) as total_jobs FROM jobs GROUP BY company_slug) job_counts ON job_counts.company_slug = c.slug
           LEFT JOIN (SELECT company_slug, COUNT(*) as total_stock FROM stock GROUP BY company_slug) stock_counts ON stock_counts.company_slug = c.slug
@@ -2504,7 +2698,6 @@ Otomatik olarak size atand\u0131!`,
         const nextYearStart = new Date(Date.UTC(new Date().getUTCFullYear() + 1, 0, 1)).toISOString().slice(0, 10);
         const [
           companyRecord,
-          systemSettings,
           staffCount,
           assetCount,
           stockCount,
@@ -2520,7 +2713,6 @@ Otomatik olarak size atand\u0131!`,
           photoStats
         ] = await Promise.all([
           safeFirst(env.DB.prepare("SELECT * FROM companies WHERE slug = ?").bind(targetSlug)),
-          safeAll(env.DB.prepare("SELECT key, value FROM system_settings WHERE key IN ('global_base_price', 'global_asset_price')")),
           safeFirst(env.DB.prepare("SELECT COUNT(*) as total FROM staff WHERE company_slug = ?").bind(targetSlug)),
           safeFirst(env.DB.prepare("SELECT COUNT(*) as total FROM assets WHERE company_slug = ?").bind(targetSlug)),
           safeFirst(env.DB.prepare("SELECT COUNT(*) as total FROM stock WHERE company_slug = ?").bind(targetSlug)),
@@ -2542,6 +2734,7 @@ Otomatik olarak size atand\u0131!`,
         const details = {
           staff: Number(staffCount?.total || 0),
           assets: Number(assetCount?.total || 0),
+          elevators: await getElevatorCount(targetSlug),
           stock: Number(stockCount?.total || 0),
           customers: Number(customerCount?.total || 0),
           suppliers: Number(supplierCount?.total || 0),
@@ -2575,37 +2768,41 @@ Otomatik olarak size atand\u0131!`,
             note: "Firma gideri finances kayıtlarından kesin olarak okunur. Cloudflare altyapı faturası hesap geneli olduğu için firma bazında dağıtılmaz."
           }
         };
-        const globalPricingForCompany = systemSettings.reduce((pricing, setting) => {
-          if (setting.key === "global_base_price") pricing.base = Number(setting.value) || 0;
-          if (setting.key === "global_asset_price") pricing.asset = Number(setting.value) || 0;
-          return pricing;
-        }, { base: 3e3, asset: 50 });
-        const basePrice = companyRecord.custom_base_price !== null && companyRecord.custom_base_price !== undefined
-          ? Number(companyRecord.custom_base_price) || 0
-          : globalPricingForCompany.base;
-        const assetPrice = companyRecord.custom_per_asset_price !== null && companyRecord.custom_per_asset_price !== undefined
-          ? Number(companyRecord.custom_per_asset_price) || 0
-          : globalPricingForCompany.asset;
+        const globalPricingForCompany = { tiers: PRICING_TIERS };
+        const billingInterval = companyRecord.billing_interval === "annual" ? "annual" : "monthly";
+        const planPrice = getPlanPrice(details.elevators, billingInterval);
+        const customMonthlyPrice = Number(companyRecord.custom_monthly_price || 0) || null;
+        const customAnnualPrice = Number(companyRecord.custom_annual_price || 0) || null;
+        const monthlyEquivalent = planPrice.id === "custom" ? customMonthlyPrice : planPrice.monthlyEquivalent;
+        const currentPeriodPrice = planPrice.id === "custom"
+          ? billingInterval === "annual" ? customAnnualPrice : customMonthlyPrice
+          : planPrice.price;
         const freeMonths = Number(companyRecord.free_months_balance || 0);
         const hasGift = Number(companyRecord.has_masterboss_gift || 0) === 1;
         const subscriptionStatus = String(companyRecord.subscription_status || "").toLowerCase();
-        const billable = subscriptionStatus === "active" && !hasGift && freeMonths <= 0;
-        const grossMonthlyCharge = basePrice + details.assets * assetPrice;
+        const billable = subscriptionStatus === "active" && !hasGift && freeMonths <= 0 && details.elevators > 0;
+        const grossMonthlyCharge = Number(monthlyEquivalent || 0);
         const exclusionReason = hasGift
           ? "VIP muafiyet"
           : freeMonths > 0
             ? `${freeMonths} ücretsiz ay bakiyesi`
+            : details.elevators === 0
+              ? "Kayıtlı asansör yok"
             : subscriptionStatus !== "active"
               ? `Abonelik durumu: ${companyRecord.subscription_status || "belirsiz"}`
               : null;
         const economics = {
           currency: "TRY",
-          pricingSource: companyRecord.custom_base_price !== null || companyRecord.custom_per_asset_price !== null ? "company_override" : "global_pricing",
-          basePrice,
-          assetPrice,
-          assetCount: details.assets,
-          assetTotal: details.assets * assetPrice,
+          pricingSource: planPrice.id === "custom" ? customMonthlyPrice && customAnnualPrice ? "company_custom_quote" : "custom_quote_required" : "elevator_tier",
+          billingInterval,
+          tier: planPrice.id,
+          basePrice: monthlyEquivalent,
+          assetPrice: 0,
+          assetCount: details.elevators,
+          assetTotal: 0,
           grossMonthlyCharge,
+          currentPeriodPrice,
+          pendingProrataAmount: Number(companyRecord.pending_prorata_amount || 0),
           monthlyCharge: billable ? grossMonthlyCharge : 0,
           billable,
           exclusionReason,
@@ -2625,7 +2822,7 @@ Otomatik olarak size atand\u0131!`,
           return new Response(JSON.stringify({ error: "Yetkisiz i\u015Flem!" }), { status: 403, headers: corsHeaders });
         try {
           const body = await request.json();
-          const { companySlug, subscriptionStatus, freeMonths, customDiscount, customAssetPrice, cancelTrial, hasMasterbossGift } = body;
+          const { companySlug, subscriptionStatus, freeMonths, customMonthlyPrice, customAnnualPrice, cancelTrial, hasMasterbossGift } = body;
           if (!companySlug) {
             return new Response(JSON.stringify({ success: false, error: "Firma slug eksik." }), { headers: corsHeaders });
           }
@@ -2641,14 +2838,36 @@ Otomatik olarak size atand\u0131!`,
           } else if (subscriptionStatus) {
             updates.push("subscription_status = ?");
             params.push(subscriptionStatus);
+            if (subscriptionStatus === "active" && company.subscription_status !== "active") {
+              const periodStart = new Date();
+              const periodEnd = new Date(periodStart);
+              const effectiveInterval = company.pending_billing_interval || company.billing_interval || "monthly";
+              if (effectiveInterval === "annual") periodEnd.setFullYear(periodEnd.getFullYear() + 1);
+              else periodEnd.setMonth(periodEnd.getMonth() + 1);
+              updates.push("billing_interval = ?");
+              params.push(effectiveInterval);
+              updates.push("pending_billing_interval = NULL");
+              updates.push("trial_ends_at = NULL");
+              updates.push("billing_period_start = ?");
+              params.push(periodStart.toISOString());
+              updates.push("billing_cycle_anchor = ?");
+              params.push(periodEnd.toISOString());
+              updates.push("pending_prorata_amount = 0");
+              updates.push("pending_prorata_tier = NULL");
+            }
           }
-          if (customDiscount !== void 0) {
-            updates.push("custom_base_price = ?");
-            params.push(customDiscount);
-          }
-          if (customAssetPrice !== void 0) {
-            updates.push("custom_per_asset_price = ?");
-            params.push(customAssetPrice);
+          for (const [field, column, label] of [
+            [customMonthlyPrice, "custom_monthly_price", "Aylık özel fiyat"],
+            [customAnnualPrice, "custom_annual_price", "Yıllık özel fiyat"]
+          ]) {
+            if (field !== void 0) {
+              const price = field === null || field === "" ? null : Number(field);
+              if (price !== null && (!Number.isSafeInteger(price) || price <= 0)) {
+                return new Response(JSON.stringify({ success: false, error: `${label} pozitif tam sayı olmalıdır.` }), { status: 400, headers: corsHeaders });
+              }
+              updates.push(`${column} = ?`);
+              params.push(price);
+            }
           }
           if (updates.length > 0) {
             const query = `UPDATE companies SET ${updates.join(", ")} WHERE slug = ?`;
@@ -2683,18 +2902,10 @@ Otomatik olarak size atand\u0131!`,
       if (url.pathname === "/masterboss-update-global-pricing" && request.method === "POST") {
         if (!await verifyMasterboss(request))
           return new Response(JSON.stringify({ error: "Yetkisiz işlem!" }), { status: 403, headers: corsHeaders });
-        try {
-          const { basePrice, assetPrice } = await request.json();
-          if (basePrice !== void 0) {
-            await env.DB.prepare("UPDATE system_settings SET value = ? WHERE key = 'global_base_price'").bind(String(basePrice)).run();
-          }
-          if (assetPrice !== void 0) {
-            await env.DB.prepare("UPDATE system_settings SET value = ? WHERE key = 'global_asset_price'").bind(String(assetPrice)).run();
-          }
-          return new Response(JSON.stringify({ success: true }), { headers: corsHeaders });
-        } catch (err) {
-          return new Response(JSON.stringify({ success: false, error: err.message }), { headers: corsHeaders });
-        }
+        return new Response(JSON.stringify({
+          success: false,
+          error: "Sistem genel fiyatları sabittir; şirket fiyatları asansör adedi ve yayınlanan paket tarifesine göre hesaplanır."
+        }), { status: 410, headers: corsHeaders });
       }
 
       if (url.pathname === "/add-quote" && method === "POST") {
@@ -2748,11 +2959,13 @@ Otomatik olarak size atand\u0131!`,
       }
 
       if (url.pathname === "/public/request-quote" && method === "POST") {
-        const { company_slug, name, phone, email, type, message } = await request.json();
+        const { company_slug, name, phone, email, type, message, kvkkAccepted } = await request.json();
         if (typeof company_slug !== "string" || !company_slug || typeof name !== "string" || !name.trim() ||
             [name, phone, email, type, message].some((value) => value != null && (typeof value !== "string" || value.length > 2000))) {
           return new Response("Bad Request", { status: 400, headers: corsHeaders });
         }
+        if (kvkkAccepted !== true)
+          return new Response(JSON.stringify({ error: "KVKK Aydınlatma Metni onayı gereklidir." }), { status: 400, headers: corsHeaders });
         const company = await safeFirst(env.DB.prepare("SELECT slug FROM companies WHERE slug = ?").bind(company_slug));
         if (!company) return new Response(JSON.stringify({ error: "Firma bulunamadı." }), { status: 404, headers: corsHeaders });
 
@@ -2800,11 +3013,13 @@ Otomatik olarak size atand\u0131!`,
 
       // 🚀 Müşterinin imzasını atıp kaydetmesi için
       if (url.pathname === "/public/sign-quote" && method === "POST") {
-        const { token, signatureBase64 } = await request.json();
+        const { token, signatureBase64, signerName, contractAccepted } = await request.json();
         if (typeof token !== "string" || !token || typeof signatureBase64 !== "string" ||
             signatureBase64.length > 500000 || !/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(signatureBase64)) {
           return new Response("Eksik veya geçersiz veri", { status: 400, headers: corsHeaders });
         }
+        if (contractAccepted !== true || typeof signerName !== "string" || signerName.trim().length < 2)
+          return new Response(JSON.stringify({ error: "Sözleşme onayı ve imzalayan adı gereklidir." }), { status: 400, headers: corsHeaders });
 
         const quote = await safeFirst(env.DB.prepare("SELECT id, company_slug, quote_details FROM quotes WHERE public_token = ?").bind(token));
         if (!quote) return new Response("Bulunamadı", { status: 404, headers: corsHeaders });
@@ -2814,6 +3029,16 @@ Otomatik olarak size atand\u0131!`,
         
         // İmzayı detayların içine ekle
         details.customerSignature = signatureBase64;
+        details.signatureAudit = {
+          signerName: signerName.trim(),
+          accepted: true,
+          acceptedAt: new Date().toISOString(),
+          ipAddress: request.headers.get("CF-Connecting-IP") || "",
+          userAgent: request.headers.get("User-Agent") || "",
+          publicTokenHash: await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)).then((buf) =>
+            Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("")
+          )
+        };
 
         // Statüyü 'Müşteri Onayladı' yap ve kaydet
         await env.DB.prepare("UPDATE quotes SET quote_details = ?, status = 'Müşteri Onayladı' WHERE public_token = ?").bind(JSON.stringify(details), token).run();
@@ -3176,8 +3401,17 @@ Otomatik olarak size atand\u0131!`,
       await env.DB.prepare(`
                 UPDATE companies 
                 SET subscription_status = 'past_due' 
-                WHERE (subscription_status = 'trialing' AND trial_ends_at < ?)
-                   OR (subscription_status = 'active' AND billing_cycle_anchor < ? AND slug NOT IN (SELECT company_slug FROM company_rewards WHERE free_months_balance > 0))
+                WHERE (
+                  subscription_status = 'trialing'
+                  AND trial_ends_at < ?
+                  AND COALESCE((SELECT SUM(CASE WHEN CAST(COALESCE(a.elevator_count, 1) AS INTEGER) > 0 THEN CAST(COALESCE(a.elevator_count, 1) AS INTEGER) ELSE 1 END) FROM assets a WHERE a.company_slug = companies.slug), 0) > 0
+                )
+                OR (
+                  subscription_status = 'active'
+                  AND billing_cycle_anchor < ?
+                  AND slug NOT IN (SELECT company_slug FROM company_rewards WHERE free_months_balance > 0)
+                  AND COALESCE((SELECT SUM(CASE WHEN CAST(COALESCE(a.elevator_count, 1) AS INTEGER) > 0 THEN CAST(COALESCE(a.elevator_count, 1) AS INTEGER) ELSE 1 END) FROM assets a WHERE a.company_slug = companies.slug), 0) > 0
+                )
             `).bind(lockCutoff.toISOString(), lockCutoff.toISOString()).run();
       const msgCutoff = new Date(now);
       msgCutoff.setDate(msgCutoff.getDate() - 3);

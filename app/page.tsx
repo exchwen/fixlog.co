@@ -45,12 +45,9 @@ import {
 
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/lib/firebase'; 
+import { getPlanPrice, PRICING_TIERS } from '@/lib/pricing.mjs';
 
 // Sabit veriler
-const SECTORS = [
-  'Asansör Bakım & Montaj',
-];
-
 const OPERATION_SCENARIOS = [
   {
     name: 'Bakım geçmişini bulun',
@@ -173,7 +170,7 @@ const PAIN_POINTS = [
 const t = {
   brand: 'FixLog.co',
   login: 'Giriş Yap',
-  tryFree: '14 Gün Ücretsiz Dene',
+  tryFree: '30 Gün Ücretsiz Dene',
   heroTitle1: 'Asansör bakım operasyonunuzu',
   heroTitle2: 'tek merkezden yönetin',
   heroDesc:
@@ -186,9 +183,10 @@ export default function LandingPage() {
 
   const handleLogin = () => router.push('/login');
   const handleRegister = () => router.push('/register');
+  const handleRegisterForInterval = (interval: 'monthly' | 'annual') => router.push(`/register?billing=${interval}`);
 
-  const [selectedSector, setSelectedSector] = useState(SECTORS[0]);
   const [issueIndex, setIssueIndex] = useState(0);
+  const [billingInterval, setBillingInterval] = useState<'monthly' | 'annual'>('annual');
 
   const [mockupTab, setMockupTab] = useState('dashboard');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -197,9 +195,11 @@ export default function LandingPage() {
   const [staffSlugInput, setStaffSlugInput] = useState('');
   const [isDemoModalOpen, setIsDemoModalOpen] = useState(false);
   const [demoForm, setDemoForm] = useState({ name: '', company: '', phone: '', time: '', note: '' });
+  const [demoKvkkAccepted, setDemoKvkkAccepted] = useState(false);
 
   const handleDemoRequest = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!demoKvkkAccepted) return;
     const message = [
       'Merhaba, FixLog için canlı demo talep ediyorum.',
       `Ad Soyad: ${demoForm.name}`,
@@ -210,6 +210,7 @@ export default function LandingPage() {
     ].filter(Boolean).join('\n');
     window.open(`https://wa.me/905457846752?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
     setIsDemoModalOpen(false);
+    setDemoKvkkAccepted(false);
   };
 
   const [infoModalContent, setInfoModalContent] = useState<{ title: string, content: string } | null>(null);
@@ -320,7 +321,30 @@ export default function LandingPage() {
     OPERATION_SCENARIOS[(issueIndex + 2) % OPERATION_SCENARIOS.length],
   ];
 
-// 🚀 YENİ: GOOGLE İÇİN ZENGİN ARAMA SONUCU KODU (JSON-LD)
+const PRICING_FAQS = [
+  {
+    question: 'FixLog.co ücretsiz deneme sunuyor mu?',
+    answer: 'Tüm paketlerde kredi kartı gerektirmeyen 30 günlük ücretsiz deneme vardır.',
+  },
+  {
+    question: 'FixLog.co fiyatı nasıl belirleniyor?',
+    answer: 'Aylık veya yıllık ücret, firmanızın yönettiği asansör adedine göre belirlenir. Gösterilen fiyatlara KDV dahildir.',
+  },
+  {
+    question: 'Yıllık ödeme seçeneğinde ne kadar tasarruf edilir?',
+    answer: 'Yıllık paket ücreti, aynı paketin 12 aylık ödemesine göre daha düşüktür; paket bazındaki tasarruf fiyat kartlarında gösterilir.',
+  },
+  {
+    question: '500 ve üzeri asansör için fiyat nedir?',
+    answer: '500 ve üzeri asansör için ihtiyaçlarınıza göre özel fiyat teklifi hazırlanır.',
+  },
+  {
+    question: 'Deneme süresi bitince otomatik ödeme alınır mı?',
+    answer: 'Hayır. Otomatik tahsilat yapılmaz. Ücretli kullanıma geçiş ve ödeme için FixLog.co ile iletişime geçebilirsiniz.',
+  },
+];
+
+// Google için yapılandırılmış arama sonucu verisi.
 const jsonLd = {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
@@ -329,11 +353,24 @@ const jsonLd = {
   "applicationCategory": "BusinessApplication",
   "description": "Asansör bakım firmaları için periyodik bakım planlama, arıza takibi, saha ekip yönetimi ve müşteri onayı platformu.",
   "url": "https://fixlog.co",
-  "offers": {
-    "@type": "Offer",
-    "price": "3000.00",
-    "priceCurrency": "TRY"
-  },
+  "offers": [
+    {
+      "@type": "AggregateOffer",
+      "name": "Aylık asansör bakım yazılımı paketleri",
+      "lowPrice": "440",
+      "highPrice": "3300",
+      "priceCurrency": "TRY",
+      "offerCount": "5"
+    },
+    {
+      "@type": "AggregateOffer",
+      "name": "Yıllık asansör bakım yazılımı paketleri",
+      "lowPrice": "4800",
+      "highPrice": "36000",
+      "priceCurrency": "TRY",
+      "offerCount": "5"
+    }
+  ],
   "publisher": {
     "@type": "Organization",
     "name": "FixLog.co",
@@ -342,6 +379,15 @@ const jsonLd = {
       "url": "https://fixlog.co/icons/icon-512x512.png"
     }
   }
+};
+const faqJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": PRICING_FAQS.map(({ question, answer }) => ({
+    "@type": "Question",
+    name: question,
+    acceptedAnswer: { "@type": "Answer", text: answer },
+  })),
 };
 
 // Uygulama PWA olarak açılırken kim olduğunu bulana kadar beyaz ekran çıkmasın diye şık bir yükleyici
@@ -362,6 +408,10 @@ return (
       type="application/ld+json"
       dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
     />
+    <script
+      type="application/ld+json"
+      dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }}
+    />
 
     {/* HEADER */}
       <header className="sticky top-0 z-50 bg-white/90 backdrop-blur-lg border-b border-gray-100">
@@ -376,11 +426,11 @@ return (
             <button onClick={handleLogin} className="flex items-center gap-1.5 text-gray-600 hover:text-blue-600 text-sm font-bold transition-all active:scale-95">
               <LogIn className="w-4 h-4" /> <span className="hidden sm:inline">Patron Girişi</span><span className="sm:hidden">Giriş</span>
             </button>
-            <button onClick={() => setIsDemoModalOpen(true)} className="hidden sm:flex bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-full text-sm font-bold transition-all items-center gap-2 shadow-md shadow-emerald-600/20 active:scale-95">
-              <Headset className="w-4 h-4" /> Canlı Demo İste
-            </button>
             <button onClick={() => setIsStaffModalOpen(true)} className="hidden md:flex items-center gap-1.5 text-gray-600 hover:text-blue-600 text-sm font-bold transition-all active:scale-95">
               <Users className="w-4 h-4" /> Personel Girişi
+            </button>
+            <button onClick={() => setIsDemoModalOpen(true)} className="hidden sm:flex bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-full text-sm font-bold transition-all items-center gap-2 shadow-md shadow-emerald-600/20 active:scale-95">
+              <Headset className="w-4 h-4" /> Canlı Demo İste
             </button>
             <button onClick={handleRegister} className="hidden md:flex bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-full text-sm font-bold transition-all shadow-md shadow-blue-600/20 items-center gap-2 hover:scale-105 active:scale-95">
               {t.tryFree}
@@ -933,7 +983,73 @@ return (
               <button onClick={handleRegister} className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 px-6 py-3.5 text-white font-bold text-sm shadow-lg shadow-blue-600/20 transition-colors">
                 Asansör firmanız için ücretsiz deneyin <ArrowRight className="w-4 h-4" />
               </button>
-              <p className="mt-3 text-xs text-gray-500">14 günlük deneme · Kredi kartı gerekmez</p>
+              <p className="mt-3 text-xs text-gray-500">30 günlük deneme · Kredi kartı gerekmez</p>
+            </div>
+          </div>
+        </section>
+
+        {/* PAKETLER VE SIKÇA SORULAN SORULAR */}
+        <section id="fiyatlandirma" className="py-16 md:py-24 bg-gray-50 px-4">
+          <div className="max-w-7xl mx-auto">
+            <div className="max-w-3xl mx-auto text-center mb-8">
+              <span className="bg-blue-100 text-blue-800 px-4 py-1.5 rounded-full font-black tracking-widest uppercase text-[10px] mb-4 inline-block">ŞEFFAF FİYATLANDIRMA</span>
+              <h2 className="text-3xl md:text-4xl font-black text-gray-900 tracking-tight mb-4">Asansör sayınıza göre net fiyat</h2>
+              <p className="text-gray-600 leading-relaxed">Tüm özellikler ve kullanıcılar pakete dahildir. Fiyatlar KDV dahildir; yalnızca yönettiğiniz asansör adedine göre belirlenir.</p>
+            </div>
+
+            <div className="flex justify-center mb-8">
+              <div className="inline-flex rounded-2xl border border-gray-200 bg-white p-1.5 shadow-sm" role="group" aria-label="Fatura dönemi">
+                <button type="button" onClick={() => setBillingInterval('monthly')} aria-pressed={billingInterval === 'monthly'} className={`rounded-xl px-5 py-3 text-sm font-bold transition-colors ${billingInterval === 'monthly' ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-50'}`}>Aylık</button>
+                <button type="button" onClick={() => setBillingInterval('annual')} aria-pressed={billingInterval === 'annual'} className={`rounded-xl px-5 py-3 text-sm font-bold transition-colors ${billingInterval === 'annual' ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-50'}`}>Yıllık <span className="ml-1 text-[10px]">Tasarruflu</span></button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+              {PRICING_TIERS.map((tier) => {
+                const pricing = getPlanPrice(tier.minElevators, billingInterval);
+                return (
+                  <article key={tier.id} className="rounded-3xl border border-gray-200 bg-white p-5 shadow-sm flex flex-col">
+                    <h3 className="text-sm font-black text-gray-900">{tier.minElevators}–{tier.maxElevators} asansör</h3>
+                    <div className="mt-5">
+                      <p className="text-2xl font-black text-gray-900">₺{Number(pricing.price).toLocaleString('tr-TR')}</p>
+                      <p className="mt-1 text-xs font-bold text-gray-500">{billingInterval === 'annual' ? 'yıllık' : 'aylık'} · KDV dahil</p>
+                      {billingInterval === 'annual' ? (
+                        <>
+                          <p className="mt-3 text-xs text-gray-600">Aylık karşılığı ₺{Number(pricing.monthlyEquivalent).toLocaleString('tr-TR')}</p>
+                          <p className="mt-1 text-xs font-bold text-emerald-700">₺{Number(pricing.annualSavings).toLocaleString('tr-TR')} tasarruf</p>
+                        </>
+                      ) : (
+                        <p className="mt-3 text-xs text-gray-500">Aylık ödeme</p>
+                      )}
+                    </div>
+                    <button type="button" onClick={() => handleRegisterForInterval(billingInterval)} className="mt-5 w-full rounded-xl bg-blue-600 px-3 py-3 text-sm font-black text-white transition-colors hover:bg-blue-700">
+                      30 gün ücretsiz dene
+                    </button>
+                  </article>
+                );
+              })}
+              <article className="rounded-3xl border border-blue-200 bg-blue-50 p-5 shadow-sm flex flex-col">
+                <h3 className="text-sm font-black text-gray-900">500+ asansör</h3>
+                <p className="mt-5 text-2xl font-black text-gray-900">Özel fiyat</p>
+                <p className="mt-1 text-xs font-bold text-gray-600">İhtiyaca göre teklif</p>
+                <a href="https://wa.me/905457846752?text=500%20ve%20%C3%BCzeri%20asans%C3%B6r%20i%C3%A7in%20fiyat%20teklifi%20almak%20istiyorum." target="_blank" rel="noopener noreferrer" className="mt-auto pt-5">
+                  <span className="block w-full rounded-xl bg-gray-900 px-3 py-3 text-center text-sm font-black text-white transition-colors hover:bg-gray-800">Teklif iste</span>
+                </a>
+              </article>
+            </div>
+
+            <p className="mt-6 text-center text-xs text-gray-500">Tüm paketlerde kredi kartı gerektirmeyen 30 günlük ücretsiz deneme vardır. Otomatik tahsilat yapılmaz.</p>
+
+            <div className="mx-auto mt-16 max-w-3xl">
+              <h2 className="text-center text-2xl md:text-3xl font-black text-gray-900 mb-7">Sıkça sorulan sorular</h2>
+              <div className="space-y-3">
+                {PRICING_FAQS.map(({ question, answer }) => (
+                  <details key={question} className="group rounded-2xl border border-gray-200 bg-white p-5">
+                    <summary className="cursor-pointer list-none pr-6 text-sm font-black text-gray-900 marker:hidden">{question}</summary>
+                    <p className="mt-3 text-sm leading-relaxed text-gray-600">{answer}</p>
+                  </details>
+                ))}
+              </div>
             </div>
           </div>
         </section>
@@ -948,24 +1064,15 @@ return (
                   Hemen Ücretsiz Kurun
                 </h2>
                 <p className="text-gray-400 mb-8 md:mb-10 text-sm md:text-base font-medium">
-                  Kredi kartı gerekmez. 14 gün boyunca tüm özellikleri deneyin.
+                  Kredi kartı gerekmez. 30 gün boyunca tüm özellikleri deneyin.
                 </p>
-                <div className="mb-6 relative">
+                <div className="mb-6">
                   <label className="block text-[11px] font-black text-gray-400 mb-2 uppercase tracking-widest">
-                    Sektörünüzü Seçin
+                    Faaliyet Alanımız
                   </label>
-                  <select
-                    value={selectedSector}
-                    onChange={(e) => setSelectedSector(e.target.value)}
-                    className="w-full bg-gray-800 border-2 border-gray-700 text-white rounded-2xl px-5 py-4 outline-none text-sm font-bold cursor-pointer hover:border-gray-600 focus:border-blue-500 transition-all appearance-none"
-                    style={{ backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")`, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 1.25rem center' }}
-                  >
-                    {SECTORS.map((s, i) => (
-                      <option key={i} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="w-full rounded-2xl border-2 border-gray-700 bg-gray-800 px-5 py-4 text-sm font-bold text-white">
+                    Asansör Bakım &amp; Montaj
+                  </div>
                 </div>
                 <button
                   onClick={handleRegister}
@@ -1085,7 +1192,11 @@ return (
           <label className="block text-xs font-bold text-gray-600">Demo sırasında görmek istediğiniz konu (isteğe bağlı)
             <textarea rows={3} value={demoForm.note} onChange={(e) => setDemoForm({ ...demoForm, note: e.target.value })} className="mt-1.5 w-full resize-none rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-3 text-sm text-gray-900 outline-none focus:border-emerald-500 focus:bg-white" placeholder="Örn. bakım planlama, ekip takibi, QR arıza bildirimi" />
           </label>
-          <button type="submit" className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-3.5 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-2 shadow-md shadow-emerald-600/20 active:scale-[0.99]">
+          <label className="flex items-start gap-3 rounded-xl border border-gray-200 bg-gray-50 p-3 text-xs leading-5 text-gray-600">
+            <input type="checkbox" required checked={demoKvkkAccepted} onChange={(e) => setDemoKvkkAccepted(e.target.checked)} className="mt-0.5 h-4 w-4 accent-emerald-600" />
+            <span>Ad, firma, telefon ve demo notlarımın demo talebimin karşılanması için işleneceğini kabul ediyorum. <a href="/kvkk" target="_blank" className="font-bold text-blue-700 underline">KVKK Metni</a></span>
+          </label>
+          <button type="submit" disabled={!demoKvkkAccepted} className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white py-3.5 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-2 shadow-md shadow-emerald-600/20 active:scale-[0.99]">
             WhatsApp’tan demo talep et <ArrowUpRight className="w-4 h-4" />
           </button>
           <p className="text-[11px] text-gray-400 text-center">Devam ettiğinizde WhatsApp açılır; mesajı göndermeden önce gözden geçirip düzenleyebilirsiniz.</p>
@@ -1239,7 +1350,8 @@ return (
               <ul className="space-y-4 text-sm text-gray-500 font-medium">
                 <li onClick={() => openInfoModal('Hakkımızda', `Fixlog.co olarak, saha operasyonlarının zorluklarını ve karmaşasını kökünden çözmek amacıyla yola çıktık. Geleneksel iş takip yöntemlerinin, kağıt kürek işlerinin ve ofis ile saha arasındaki iletişim kopukluklarının işletmelere ne kadar zaman ve maliyet kaybettirdiğini çok iyi biliyoruz. Amacımız, sahadaki ekiplerinizle merkez ofisiniz arasında kesintisiz, akıcı ve akıllı bir köprü kurarak sizi sektörünüzde tartışmasız bir numaraya taşımaktır. Vizyonumuz sadece bir yazılım sunmak değil; işletmenizin kalbine yerleşecek, operasyonlarınızı otonom hale getirecek ve büyümenize ivme kazandıracak stratejik bir iş ortağı olmaktır. Fixlog ile karmaşayı geride bırakın, kontrolü tamamen elinize alın ve geleceğin saha yönetimi standartlarına bugünden adım atın.`)} className="hover:text-blue-600 cursor-pointer transition-colors">Hakkımızda</li>
                 <li onClick={() => openInfoModal('Asansör Firmaları İçin', `Fixlog; asansör bakım ve montaj firmalarının bina ve cihaz envanterini, periyodik bakım planlarını, arıza kayıtlarını, saha ekiplerini ve müşteri iletişimini tek yerde yönetmesine yardımcı olur. Asansörlere özel QR kodlarıyla müşteriler doğru cihaz için arıza bildirebilir ve bakım geçmişini görüntüleyebilir. Ekipler mobil iş emirlerini güncelleyebilir, fotoğraf ve imza ekleyebilir. Yönetim tarafında bakım planlama, stok ve satın alma takibi ile teklif onay süreçleri aynı operasyon akışında izlenir.`)} className="hover:text-blue-600 cursor-pointer transition-colors">Asansör Firmaları İçin</li>
-                <li onClick={() => openInfoModal('Fiyatlandırma', `Büyüme hedeflerinizi destekleyen, şeffaf ve sürpriz maliyetler barındırmayan adil bir fiyatlandırma modeli benimsiyoruz. İşletmenizin ölçeği ne olursa olsun, karmaşık paketler veya gizli ücretlerle uğraşmazsınız. Platformumuzun sunduğu tüm akıllı özelliklere ve sınırsız kullanıcı erişimine aylık sabit 3.000 TL ile sahip olabilirsiniz. Sahada takip etmek istediğiniz, sisteminize eklediğiniz her bir cihaz veya ekipman (varlık) için ise sadece 50 TL gibi düşük bir maliyet yansıtılır.\n\nSisteme adım attığınızda sizden hiçbir ödeme yöntemi istemeden 14 günlük ücretsiz deneme sürenizi başlatıyoruz. Bu sürenin ardından kullanımınız kesintisiz olarak devam eder ve ilk faturanız ay sonunda oluşturulur. Olası bir ödeme gecikmesinde hiçbir veriniz silinmez, yüksek güvenlik standartlarımızla korunmaya devam eder; ancak ödeme tamamlanana kadar sistem erişiminiz kısıtlanarak güvenli moda alınır. İşletmeniz büyüdükçe sizinle birlikte şekillenen bu modelle, yatırımınızın karşılığını ilk günden itibaren almaya başlayacaksınız.`)} className="hover:text-blue-600 cursor-pointer transition-colors">Fiyatlandırma</li>
+                <li><a href="/blog" className="hover:text-blue-600 transition-colors">Blog</a></li>
+                <li onClick={() => document.getElementById('fiyatlandirma')?.scrollIntoView({ behavior: 'smooth' })} className="hover:text-blue-600 cursor-pointer transition-colors">Fiyatlandırma</li>
                 <li onClick={() => openInfoModal('İletişim & Destek', `Saha operasyonlarının 7 gün 24 saat kesintisiz devam etmesi gerektiğinin bilincindeyiz. Bu nedenle Fixlog.co olarak sadece bir hizmet sağlayıcı değil, her an yanınızda olan güvenilir bir destek ekibi olarak konumlanıyoruz. Sisteme adaptasyon sürecinizden günlük kullanımdaki en ufak sorularınıza kadar her adımda size rehberlik etmek için buradayız. Platformumuz üzerinden veya e-posta ve telefon yoluyla bize dilediğiniz an ulaşabilirsiniz. İşletmenizin duraksamaması ve sahadaki ekiplerinizin sorunsuz çalışmaya devam etmesi için uzman ekibimiz, en hızlı ve en etkili çözümleri üretmek üzere arkanızda sağlam bir güç olarak durmaktadır.`)} className="hover:text-blue-600 cursor-pointer transition-colors">İletişim & Destek</li>
               </ul>
             </div>
@@ -1248,8 +1360,9 @@ return (
                 Yasal
               </h4>
               <ul className="space-y-4 text-sm text-gray-500 font-medium">
-                <li onClick={() => openInfoModal('Kullanım Koşulları', `Fixlog.co platformunu kullanmaya başladığınız andan itibaren, adil, şeffaf ve güvenli bir dijital ekosistemin parçası olursunuz. Kullanım koşullarımız, hem sizin kurumsal süreçlerinizi korumak hem de platformumuzun kesintisiz ve yüksek performansla çalışmasını güvence altına almak amacıyla düzenlenmiştir. Platformumuz üzerinden yürüttüğünüz tüm saha operasyonları, iş atamaları ve varlık yönetim süreçleri dünya standartlarında güvenlik önlemleriyle denetlenmektedir. Amacımız, karmaşık hukuki terimlerle sizi kısıtlamak değil; işinizi gönül rahatlığıyla, yasal güvence altında ve en yüksek verimle yönetebileceğiniz güvenilir, profesyonel bir çalışma zemini sunmaktır.`)} className="hover:text-blue-600 cursor-pointer transition-colors">Kullanım Koşulları</li>
-                <li onClick={() => openInfoModal('Gizlilik Politikası (KVKK)', `İşletmenize, müşterilerinize ve sahadaki ekiplerinize ait verilerin ne kadar kritik olduğunun son derece farkındayız. Fixlog.co olarak, veri gizliliğini en üst düzeyde tutuyor ve 6698 sayılı Kişisel Verilerin Korunması Kanunu (KVKK) başta olmak üzere tüm yasal mevzuatlara tam uyumluluk gösteriyoruz. Sistemimize girdiğiniz müşteri bilgileri, cihaz geçmişleri, lokasyon verileri ve operasyonel kayıtlar yüksek güvenlikli yöntemlerle korunur ve asla üçüncü şahıslarla paylaşılmaz. Verileriniz sadece sizin operasyonlarınızı iyileştirmek ve sistemin otonom özelliklerini sizin adınıza çalıştırmak için işlenir. Verilerinizin kontrolü her zaman ve tamamen sizin elinizdedir.`)} className="hover:text-blue-600 cursor-pointer transition-colors">Gizlilik Politikası (KVKK)</li>
+                <li onClick={() => router.push('/kullanim-kosullari')} className="hover:text-blue-600 cursor-pointer transition-colors">Kullanım Koşulları</li>
+                <li onClick={() => router.push('/gizlilik')} className="hover:text-blue-600 cursor-pointer transition-colors">Gizlilik Politikası</li>
+                <li onClick={() => router.push('/kvkk')} className="hover:text-blue-600 cursor-pointer transition-colors">KVKK Aydınlatma Metni</li>
                 <li onClick={() => openInfoModal('İptal ve İade', `Sunduğumuz teknolojiye ve platformumuzun işletmenize katacağı güce o kadar inanıyoruz ki, sizi zorunlu taahhütlerle veya ağır sözleşmelerle sistemde tutmaya ihtiyaç duymuyoruz. İş süreçlerinizde bir değişiklik olması veya hizmetimizden beklediğiniz verimi alamadığınızı düşünmeniz durumunda, aboneliğinizi dilediğiniz an, hiçbir cezai şart veya gizli kesinti olmadan iptal edebilirsiniz. İptal talebinizi ilettiğinizde, o ayki faturalandırma döngünüzün sonunda hizmetiniz durdurulur ve sonraki aylar için hiçbir ücret yansıtılmaz. Bizim için asıl olan sözleşme maddeleri değil, sağladığımız yüksek memnuniyet ve operasyonel başarı ile kurduğumuz uzun vadeli iş ortaklığıdır.`)} className="hover:text-blue-600 cursor-pointer transition-colors">İptal ve İade</li>
               </ul>
             </div>

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { MessageSquare, Lightbulb, Wrench, Send, Loader2, CheckCircle, AlertTriangle, WifiOff, History, Clock, X } from 'lucide-react';
+import { MessageSquare, Lightbulb, Wrench, Send, Loader2, CheckCircle, AlertTriangle, WifiOff, History, Clock, X, ShieldCheck } from 'lucide-react';
 
 export default function SupportTab({ handleAction, isSaving, setHideChatBubble }: any) {
   const [ticketType, setTicketType] = useState('Öneri/İstek');
@@ -330,7 +330,8 @@ export default function SupportTab({ handleAction, isSaving, setHideChatBubble }
   const types = [
     { id: 'Öneri/İstek', icon: Lightbulb, title: 'Öneri / İstek', desc: 'Sistemde görmek istediğiniz yeni bir özellik.' },
     { id: 'Teknik Destek', icon: Wrench, title: 'Teknik Destek', desc: 'Sistemde yaşadığınız bir hata veya sorun.' },
-    { id: 'Geri Bildirim', icon: MessageSquare, title: 'Geri Bildirim', desc: 'Uygulama hakkındaki genel düşünceleriniz.' }
+    { id: 'Geri Bildirim', icon: MessageSquare, title: 'Geri Bildirim', desc: 'Uygulama hakkındaki genel düşünceleriniz.' },
+    { id: 'KVKK Veri Talebi', icon: ShieldCheck, title: 'KVKK Veri Talebi', desc: 'Bilgi, düzeltme, silme veya itiraz talebi.' }
   ];
 
   return (

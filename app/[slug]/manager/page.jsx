@@ -409,23 +409,43 @@ export default function ManagerDashboard() {
          body.details = details;
     }
     
-    const attemptRequest = async (retries = 3) => {
+    const attemptRequest = async (retries = 3, requestBody = body) => {
       try {
         const res = await fetch(`${API_URL}/${endpoint}`, { 
             method: 'POST', 
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` }, 
-            body: JSON.stringify({ ...body, slug }) 
+            body: JSON.stringify({ ...requestBody, slug }) 
         });
 
         if (!res.ok) { 
+          const errorInfo = await res.json().catch(() => ({}));
+          if (res.status === 409 && errorInfo.code === 'PLAN_UPGRADE_REQUIRED' && !requestBody.acceptPlanUpgrade) {
+            const intervalLabel = errorInfo.billingInterval === 'annual' ? 'Yıllık' : 'Aylık';
+            const amount = errorInfo.billingInterval === 'annual' ? errorInfo.annualPrice : errorInfo.monthlyPrice;
+            const proration = Number(errorInfo.prorataAmount || 0);
+            const message = [
+              `${errorInfo.currentCount} asansörden ${errorInfo.proposedCount} asansöre geçişte ${errorInfo.nextTier} paketi gereklidir.`,
+              `Yeni ücret: ${intervalLabel} ₺${Number(amount).toLocaleString('tr-TR')} (KDV dahil).`,
+              proration > 0 ? `Kalan yıllık dönem için fiyat farkı: ₺${proration.toLocaleString('tr-TR')} (KDV dahil).` : '',
+              'Devam ederseniz plan güncellenecek ve asansör kaydedilecek. Otomatik tahsilat yapılmaz.'
+            ].filter(Boolean).join('\n\n');
+            if (window.confirm(message)) {
+              return attemptRequest(0, { ...requestBody, acceptPlanUpgrade: true });
+            }
+            return false;
+          }
+          if (res.status === 409 && errorInfo.error) {
+            setShowErrorModal({ show: true, message: errorInfo.error });
+            return false;
+          }
           if (retries > 0) {
               await new Promise(r => setTimeout(r, 2000));
-              return attemptRequest(retries - 1);
+              return attemptRequest(retries - 1, requestBody);
           }
           if (res.status === 403) {
               setShowErrorModal({ show: true, message: 'Bu işlemi gerçekleştirmek için yeterli yetkiniz bulunmamaktadır.' });
           } else {
-              setShowErrorModal({ show: true, message: 'İşlem reddedildi. Bir hata oluştu.' });
+              setShowErrorModal({ show: true, message: errorInfo.error || 'İşlem reddedildi. Bir hata oluştu.' });
           }
           return false; 
         }
@@ -437,7 +457,7 @@ export default function ManagerDashboard() {
       } catch (err) { 
           if (retries > 0) {
               await new Promise(r => setTimeout(r, 3000));
-              return attemptRequest(retries - 1);
+              return attemptRequest(retries - 1, requestBody);
           }
           setShowErrorModal({ show: true, message: 'Sunucuya bağlanılamadı. Lütfen internet bağlantınızı kontrol edin.' });
           return false; 

@@ -20,6 +20,8 @@ export default function CustomerQuotePage() {
     const [signatureImage, setSignatureImage] = useState<string | null>(null);
     const signatureCanvasRef = useRef<HTMLCanvasElement>(null);
     const [isDrawing, setIsDrawing] = useState(false);
+    const [signerName, setSignerName] = useState('');
+    const [contractAccepted, setContractAccepted] = useState(false);
 
     // PDF Yazdırma Referansı
     const printRef = useRef<HTMLDivElement>(null);
@@ -132,6 +134,14 @@ export default function CustomerQuotePage() {
     const handleSignQuote = async () => {
         const canvas = signatureCanvasRef.current;
         if (!canvas) return;
+        if (signerName.trim().length < 2) {
+            alert('Lütfen imzalayan ad soyadı girin.');
+            return;
+        }
+        if (!contractAccepted) {
+            alert('Sözleşme metnini onaylamanız gerekir.');
+            return;
+        }
 
         const isCanvasBlank = () => {
             const blank = document.createElement('canvas');
@@ -152,7 +162,7 @@ export default function CustomerQuotePage() {
             const res = await fetch(`${API_URL}/public/sign-quote`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ token, signatureBase64: base64Img })
+                body: JSON.stringify({ token, signatureBase64: base64Img, signerName: signerName.trim(), contractAccepted })
             });
 
             const r = await res.json();
@@ -357,9 +367,24 @@ export default function CustomerQuotePage() {
                                     </div>
                                 </div>
 
+                                <label className="block text-xs font-bold text-slate-700">
+                                    İmzalayan Ad Soyad *
+                                    <input
+                                        value={signerName}
+                                        onChange={(e) => setSignerName(e.target.value)}
+                                        required
+                                        className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm text-slate-900"
+                                        placeholder="Ad Soyad"
+                                    />
+                                </label>
+                                <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">
+                                    <input type="checkbox" checked={contractAccepted} onChange={(e) => setContractAccepted(e.target.checked)} className="mt-0.5 h-4 w-4 accent-blue-600" />
+                                    <span>İçeriği okudum, teklif/sözleşme koşullarını ve elektronik imza işlemini kabul ediyorum. <a href="/kvkk" target="_blank" className="font-bold text-blue-700 underline">KVKK Metni</a></span>
+                                </label>
+
                                 <button 
                                     onClick={handleSignQuote} 
-                                    disabled={status === 'loading'}
+                                    disabled={status === 'loading' || !contractAccepted || signerName.trim().length < 2}
                                     className="w-full bg-blue-600 hover:bg-blue-700 text-white font-black text-base py-4 rounded-xl shadow-lg shadow-blue-200 transition-all active:scale-95 flex items-center justify-center gap-2 disabled:opacity-50"
                                 >
                                     {status === 'loading' ? <Loader2 className="animate-spin" size={24} /> : <><Send size={20} /> Sözleşmeyi Onayla ve Gönder</>}

@@ -343,20 +343,40 @@ export default function PatronDashboard() {
   const handleAction = async (endpoint, body, closeFn, resetFn) => {
     setIsSaving(true);
     const token = localStorage.getItem('patron_authToken');
-    const attemptRequest = async (retries = 3) => {
+    const attemptRequest = async (retries = 3, requestBody = body) => {
       try {
         const res = await fetch(`${API_URL}/${endpoint}`, { 
             method: 'POST', 
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` }, 
-            body: JSON.stringify({ ...body, slug }) 
+            body: JSON.stringify({ ...requestBody, slug }) 
         });
         
         if (!res.ok) { 
+          const errorInfo = await res.json().catch(() => ({}));
+          if (res.status === 409 && errorInfo.code === 'PLAN_UPGRADE_REQUIRED' && !requestBody.acceptPlanUpgrade) {
+            const intervalLabel = errorInfo.billingInterval === 'annual' ? 'Yıllık' : 'Aylık';
+            const amount = errorInfo.billingInterval === 'annual' ? errorInfo.annualPrice : errorInfo.monthlyPrice;
+            const proration = Number(errorInfo.prorataAmount || 0);
+            const message = [
+              `${errorInfo.currentCount} asansörden ${errorInfo.proposedCount} asansöre geçişte ${errorInfo.nextTier} paketi gereklidir.`,
+              `Yeni ücret: ${intervalLabel} ₺${Number(amount).toLocaleString('tr-TR')} (KDV dahil).`,
+              proration > 0 ? `Kalan yıllık dönem için fiyat farkı: ₺${proration.toLocaleString('tr-TR')} (KDV dahil).` : '',
+              'Devam ederseniz plan güncellenecek ve asansör kaydedilecek. Otomatik tahsilat yapılmaz.'
+            ].filter(Boolean).join('\n\n');
+            if (window.confirm(message)) {
+              return attemptRequest(0, { ...requestBody, acceptPlanUpgrade: true });
+            }
+            return false;
+          }
+          if (res.status === 409 && errorInfo.error) {
+            alert(errorInfo.error);
+            return false;
+          }
           if (retries > 0) {
               await new Promise(r => setTimeout(r, 2000));
-              return attemptRequest(retries - 1);
+              return attemptRequest(retries - 1, requestBody);
           }
-          alert("İşlem başarısız."); 
+          alert(errorInfo.error || "İşlem başarısız."); 
           return false; 
         }
 
@@ -367,7 +387,7 @@ export default function PatronDashboard() {
       } catch (err) { 
         if (retries > 0) {
             await new Promise(r => setTimeout(r, 3000));
-            return attemptRequest(retries - 1);
+            return attemptRequest(retries - 1, requestBody);
         }
         alert("Bağlantı hatası. İşlem kaydedilemedi."); 
         return false; 
@@ -641,7 +661,7 @@ return (
           {activeTab === 'finance' && <FinanceTab data={data} />}
           {activeTab === 'assets' && <AssetsTab data={data} setShowAddAsset={setShowAddAsset} setSelectedAsset={setSelectedAsset} setShowQRModal={setShowQRModal} setSelectedQRAsset={setSelectedQRAsset} setShowSmartExcelModal={setShowSmartExcelModal} />}
           {activeTab === 'settings' && <SettingsTab data={data} settingsForm={settingsForm} setSettingsForm={setSettingsForm} handleAction={handleAction} isSaving={isSaving} />}
-          {activeTab === 'billing' && <BillingTab data={data} settingsForm={settingsForm} companySlug={slug} />}
+          {activeTab === 'billing' && <BillingTab data={data} settingsForm={settingsForm} companySlug={slug} handleAction={handleAction} />}
         </div>
       </main>
 

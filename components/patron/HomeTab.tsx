@@ -3,6 +3,7 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { useParams } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
+import { getPlanPrice } from '@/lib/pricing.mjs';
 import { 
   ClipboardList, Users, Box, Wallet, Plus, ArrowUpRight, 
   CheckCircle, Clock, Calendar, TrendingUp, TrendingDown, 
@@ -327,7 +328,7 @@ const { daysLeft, showWarning, warningType, warningMessage, warningTitle } = use
   const totalAssetsCount = data?.stats?.assets || data?.assets?.length || 0;
   const totalStockTypes = data?.stats?.stock || stock.length;
 
-  const { usagePaid, totalSystemProfit, currentUsageBill, baseMonthlyFee, referralCredits, finalBill, referralCode, subStatus, nextBillingDate, activeReferrals, isExempt } = useMemo(() => {
+  const { usagePaid, totalSystemProfit, currentUsageBill, baseMonthlyFee, referralCredits, finalBill, referralCode, subStatus, nextBillingDate, activeReferrals, isExempt, billingInterval, requiresCustomQuote, pendingProrataAmount } = useMemo(() => {
     const earliestDate = jobs.length > 0 
       ? new Date(Math.min(...jobs.map((j: any) => new Date(j.created_at || new Date()).getTime()))) 
       : new Date();
@@ -336,15 +337,16 @@ const { daysLeft, showWarning, warningType, warningMessage, warningTitle } = use
           const finalMonthsUsed = Math.max(1, calculatedMonths); 
           
           const exemptStatus = data?.has_masterboss_gift === 1 || data?.has_masterboss_gift === true || String(data?.has_masterboss_gift) === 'true';
-    // Veritabanından gelen dinamik değerleri kullan (Eğer custom girilmemişse Global'den beslen)
-   const baseFee = data?.custom_base_price !== undefined && data?.custom_base_price !== null ? Number(data.custom_base_price) : Number(data?.global_base_price || 3000);        
-   const perAssetFee = data?.custom_per_asset_price !== undefined && data?.custom_per_asset_price !== null ? Number(data.custom_per_asset_price) : Number(data?.global_asset_price || 50);      
-
-   // Tüm zamanlar ödenen tahmini tutar (sabit fiyat üzerinden hesaplıyoruz)
-   const uPaid = exemptStatus ? 0 : finalMonthsUsed * (baseFee + (totalAssetsCount * perAssetFee));
-   
-   // Bu ayki standart fatura (Masterboss ile birebir aynı)
-   const cUsageBill = exemptStatus ? 0 : baseFee + (totalAssetsCount * perAssetFee);
+    const elevatorCount = Math.max(0, Number(data?.elevator_count ?? totalAssetsCount) || 0);
+    const interval = data?.billing_interval === 'annual' ? 'annual' : 'monthly';
+    const pricing = getPlanPrice(elevatorCount, interval);
+    const customMonthlyPrice = Number(data?.custom_monthly_price || 0) || null;
+    const customAnnualPrice = Number(data?.custom_annual_price || 0) || null;
+    const isCustomPlan = pricing.id === 'custom' && (!customMonthlyPrice || !customAnnualPrice);
+    const selectedPrice = pricing.id === 'custom' ? interval === 'annual' ? customAnnualPrice : customMonthlyPrice : pricing.price;
+    const baseFee = Number(pricing.id === 'custom' ? customMonthlyPrice : pricing.monthlyEquivalent) || 0;
+    const cUsageBill = exemptStatus || elevatorCount === 0 || isCustomPlan ? 0 : Number(selectedPrice || 0);
+    const uPaid = exemptStatus ? 0 : finalMonthsUsed * baseFee;
 
     const operationalSavings = totalJobs * 150; 
     const printAndStorageSavings = totalLifetimePhotos * 5; 
@@ -362,7 +364,7 @@ const aReferrals = data?.free_months_balance || 0; // Kumbarada biriken toplam h
         rCredits = 0;
         fBill = 0;
     } else if (aReferrals > 0) {
-        rCredits = baseFee; // Sadece taban ücreti sil
+        rCredits = Math.min(cUsageBill, baseFee);
         fBill = Math.max(0, cUsageBill - rCredits);
     }
     
@@ -381,7 +383,10 @@ const aReferrals = data?.free_months_balance || 0; // Kumbarada biriken toplam h
         nextBillingDate: nBillingDate,
         activeReferrals: aReferrals,
         isExempt: exemptStatus,
-        hasMasterbossGift: exemptStatus
+        hasMasterbossGift: exemptStatus,
+        billingInterval: interval,
+        requiresCustomQuote: isCustomPlan,
+        pendingProrataAmount: Number(data?.pending_prorata_amount || 0)
     };
   }, [jobs, totalJobs, totalLifetimePhotos, totalAssetsCount, data]);
 
@@ -1548,7 +1553,7 @@ const aReferrals = data?.free_months_balance || 0; // Kumbarada biriken toplam h
                       <div className={`${userRole === 'Patron' ? 'flex-[2]' : 'flex-1'} flex flex-col justify-center`}>
                           <p className="text-[11px] text-indigo-100 font-medium leading-relaxed mb-3">
                               {userRole === 'Patron' 
-                                  ? `Referans kodunuzla kayıt olan ve ilk ödemesini yapan her işletme için kumbaranıza +1 aylık (${baseMonthlyFee.toLocaleString('tr-TR')} ₺ değerinde) indirim eklenir. Sınır yok, getirdiğiniz kadar ay bedava kullanın! (Karşı taraf da 1 ay kazanır).`
+                                  ? 'Referansınızla kayıt olup ilk ödemesini yapan her işletme için 1 ay ücretsiz kullanım hakkı kazanırsınız; kayıt olan işletmeye de 1 ay ücretsiz kullanım hakkı verilir.'
                                   : `Firma referans kodunuz aşağıdadır. Sisteme davet ettiğiniz firmalar bu kod ile kayıt olabilirler.`
                               }
                           </p>
@@ -1628,15 +1633,17 @@ const aReferrals = data?.free_months_balance || 0; // Kumbarada biriken toplam h
                                   <Star size={10} className="fill-white" /> HEDİYE KULLANIM
                               </div>
                           )}
-                          <div className="text-[10px] text-slate-400 font-black uppercase tracking-widest mb-1 flex items-center gap-1.5"><Activity size={14}/> Bu Ayki Kullanım Ücreti</div>
+                          <div className="text-[10px] text-slate-400 font-black uppercase tracking-widest mb-1 flex items-center gap-1.5"><Activity size={14}/> {pendingProrataAmount > 0 ? 'Bekleyen yıllık plan farkı' : billingInterval === 'annual' ? 'Yıllık Plan Ücreti' : 'Aylık Plan Ücreti'}</div>
                           
-                          {referralCredits > 0 ? (
+                          {requiresCustomQuote ? (
+                              <div className="text-xl sm:text-2xl font-black text-white mt-1 mb-2">Özel teklif gerekli</div>
+                          ) : referralCredits > 0 && pendingProrataAmount <= 0 ? (
                               <div className="flex items-end gap-2 mt-1 mb-2">
-                                  <div className="text-2xl sm:text-3xl font-black text-emerald-400">₺{finalBill.toLocaleString('tr-TR')}</div>
+                                  <div className="text-2xl sm:text-3xl font-black text-emerald-400">₺{(pendingProrataAmount || finalBill).toLocaleString('tr-TR')}</div>
                                   <div className="text-base font-bold text-slate-500 line-through mb-0.5">₺{currentUsageBill.toLocaleString('tr-TR')}</div>
                               </div>
                           ) : (
-                              <div className="text-2xl sm:text-3xl font-black text-white mt-1 mb-2">₺{currentUsageBill.toLocaleString('tr-TR')}</div>
+                              <div className="text-2xl sm:text-3xl font-black text-white mt-1 mb-2">₺{(pendingProrataAmount || currentUsageBill).toLocaleString('tr-TR')}</div>
                           )}
 
                           {referralCredits > 0 && (
@@ -1650,11 +1657,11 @@ const aReferrals = data?.free_months_balance || 0; // Kumbarada biriken toplam h
 
                           <div className="text-[9px] text-slate-500 font-medium pt-2 border-t border-white/5 mt-auto flex justify-between items-center">
                              <div>
-                                 <span className="block text-slate-400 font-bold mb-0.5">Sistem Taban Ücreti:</span>
-                                 ₺{baseMonthlyFee.toLocaleString('tr-TR')} / Ay
+                                 <span className="block text-slate-400 font-bold mb-0.5">Seçili fatura dönemi:</span>
+                                 {billingInterval === 'annual' ? 'Yıllık' : 'Aylık'} · KDV dahil
                              </div>
                              <div className="text-right">
-                                 <span className="block text-slate-400 font-bold mb-0.5">Ödenen Toplam:</span>
+                                 <span className="block text-slate-400 font-bold mb-0.5">Tahmini toplam kullanım:</span>
                                  ₺{usagePaid.toLocaleString('tr-TR')}
                              </div>
                           </div>

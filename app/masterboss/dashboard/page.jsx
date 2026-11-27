@@ -6,47 +6,57 @@ import { Building2, Users, Activity, BarChart3, LogOut, TicketCheck, Gift, Alert
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, PieChart, Pie, Cell } from "recharts";
 import toast from "react-hot-toast";
 import DynamicPWA from "@/components/DynamicPWA";
+import { getPlanPrice, PRICING_TIERS } from "@/lib/pricing.mjs";
 
 const isResolvedTicket = (status) => {
   const normalized = String(status || '').trim().toLocaleLowerCase('tr-TR');
   return normalized === 'resolved' || normalized === String.fromCharCode(231, 246, 122, 252, 108, 252);
 };
 const EMPTY_LIST = [];
-const isBillableSubscription = (company) => (
+const isBillableSubscription = (company, elevatorCount = 0) => (
   company?.subscription_status === "active" &&
   Number(company?.has_masterboss_gift) !== 1 &&
-  Number(company?.free_months_balance || 0) <= 0
+  Number(company?.free_months_balance || 0) <= 0 &&
+  Number(elevatorCount) > 0
 );
-const getSubscriptionEconomics = (company, assetCount, globalPricing) => {
-  const basePrice = company?.custom_base_price !== null && company?.custom_base_price !== undefined
-    ? Number(company.custom_base_price) || 0
-    : Number(globalPricing?.base) || 0;
-  const assetPrice = company?.custom_per_asset_price !== null && company?.custom_per_asset_price !== undefined
-    ? Number(company.custom_per_asset_price) || 0
-    : Number(globalPricing?.asset) || 0;
-  const normalizedAssetCount = Number(assetCount) || 0;
+const getSubscriptionEconomics = (company, elevatorCount) => {
+  const normalizedElevatorCount = Number(elevatorCount) || 0;
+  const billingInterval = company?.billing_interval === "annual" ? "annual" : "monthly";
+  const pricing = getPlanPrice(normalizedElevatorCount, billingInterval);
+  const monthlyPrice = pricing.id === "custom" ? Number(company?.custom_monthly_price || 0) || null : pricing.monthlyEquivalent;
+  const annualPrice = pricing.id === "custom" ? Number(company?.custom_annual_price || 0) || null : pricing.annualPrice;
+  const currentPeriodPrice = pricing.id === "custom"
+    ? billingInterval === "annual" ? annualPrice : monthlyPrice
+    : pricing.price;
   const freeMonths = Number(company?.free_months_balance || 0);
   const hasGift = Number(company?.has_masterboss_gift || 0) === 1;
-  const billable = isBillableSubscription(company);
-  const grossMonthlyCharge = basePrice + normalizedAssetCount * assetPrice;
+  const billable = isBillableSubscription(company, normalizedElevatorCount);
+  const grossMonthlyCharge = Number(monthlyPrice || 0);
   const exclusionReason = hasGift
     ? "VIP muafiyet"
     : freeMonths > 0
       ? `${freeMonths} ücretsiz ay bakiyesi`
-      : company?.subscription_status !== "active"
-        ? `Abonelik durumu: ${company?.subscription_status || "belirsiz"}`
-        : null;
+      : normalizedElevatorCount === 0
+        ? "Kayıtlı asansör yok"
+        : company?.subscription_status !== "active"
+          ? `Abonelik durumu: ${company?.subscription_status || "belirsiz"}`
+          : null;
   return {
     currency: "TRY",
-    basePrice,
-    assetPrice,
-    assetCount: normalizedAssetCount,
-    assetTotal: normalizedAssetCount * assetPrice,
+    billingInterval,
+    tier: pricing.id,
+    basePrice: monthlyPrice,
+    assetPrice: 0,
+    assetCount: normalizedElevatorCount,
+    assetTotal: 0,
     grossMonthlyCharge,
+    currentPeriodPrice,
+    pendingProrataAmount: Number(company?.pending_prorata_amount || 0),
     monthlyCharge: billable ? grossMonthlyCharge : 0,
     billable,
     exclusionReason,
-    paymentProof: false
+    paymentProof: false,
+    customQuoteRequired: pricing.id === "custom" && (!monthlyPrice || !annualPrice)
   };
 };
 const CLOUDFLARE_USAGE_WEIGHTS = Object.freeze({
@@ -197,8 +207,7 @@ const handleInstallPwa = async () => {
   // Subscription Control States
   const [showManageModal, setShowManageModal] = useState(false);
   const [selectedCompany, setSelectedCompany] = useState(null);
-  const [manageForm, setManageForm] = useState({ subscriptionStatus: '', freeMonths: '', customDiscount: '', customAssetPrice: '', cancelTrial: false, hasMasterbossGift: false });
-  const [globalPricingForm, setGlobalPricingForm] = useState({ base: "", asset: "" });
+  const [manageForm, setManageForm] = useState({ subscriptionStatus: '', freeMonths: '', customMonthlyPrice: '', customAnnualPrice: '', cancelTrial: false, hasMasterbossGift: false });
   const [isSaving, setIsSaving] = useState(false);
 
   // 🚀 YENİ: Başarı Modalı State'i
@@ -307,7 +316,7 @@ useEffect(() => {
                 ? ordersJson.data.filter(order => !["Tamamlandı", "Tamamlandi"].includes(order.status)).length
                 : 0
             },
-            economics: detailsJson.economics || getSubscriptionEconomics(company, detailsJson.stats?.assets, globalPricing)
+            economics: detailsJson.economics || getSubscriptionEconomics(company, detailsJson.stats?.elevators, globalPricing)
           } : null;
         } catch (error) {
           return null;
@@ -366,10 +375,6 @@ useEffect(() => {
   const visibleTickets = useMemo(() => filteredTickets.slice((ticketPage - 1) * ticketsPerPage, ticketPage * ticketsPerPage), [filteredTickets, ticketPage]);
   useEffect(() => setTicketPage(1), [ticketFilter]);
 
-  // Veri yüklendiğinde globalPricing state'ini senkronize et
-  useEffect(() => {
-      if (globalPricing) setGlobalPricingForm({ base: globalPricing.base, asset: globalPricing.asset });
-  }, [globalPricing]);
 
   const handleUpdateSubscription = async () => {
     const token = localStorage.getItem("masterbossToken");
@@ -385,8 +390,8 @@ useEffect(() => {
         companySlug: selectedCompany.slug,
         subscriptionStatus: manageForm.subscriptionStatus,
         freeMonths: manageForm.freeMonths === '' ? 0 : parseInt(manageForm.freeMonths, 10),
-        customDiscount: manageForm.customDiscount === '' ? null : parseInt(manageForm.customDiscount, 10),
-        customAssetPrice: manageForm.customAssetPrice === '' ? null : parseInt(manageForm.customAssetPrice, 10),
+        customMonthlyPrice: manageForm.customMonthlyPrice === '' ? null : parseInt(manageForm.customMonthlyPrice, 10),
+        customAnnualPrice: manageForm.customAnnualPrice === '' ? null : parseInt(manageForm.customAnnualPrice, 10),
         cancelTrial: manageForm.cancelTrial,
         hasMasterbossGift: manageForm.hasMasterbossGift
       };
@@ -420,43 +425,6 @@ useEffect(() => {
       }
     } catch (err) {
       console.error("Masterboss Update Sub Catch Error:", err);
-      toast.error("Bağlantı hatası", { id: toastId });
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const handleUpdateGlobalPricing = async () => {
-    const token = localStorage.getItem("masterbossToken");
-    if (!token) return toast.error("Yetkisiz işlem!");
-
-    setIsSaving(true);
-    const toastId = toast.loading("Sistem genel fiyatları güncelleniyor...");
-    
-    try {
-      const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "https://api.fixlog.co";
-      const res = await fetch(`${BASE_URL}/masterboss-update-global-pricing`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ basePrice: globalPricingForm.base, assetPrice: globalPricingForm.asset })
-      });
-      const result = await res.json();
-      
-      if (result.success) {
-        toast.success("Fiyatlar güncellendi!", { id: toastId });
-        
-        // 🚀 BİLDİRİM MODALINI TETİKLİYORUZ
-        setSuccessMessage("Sistem genel fiyatları başarıyla güncellendi. Özel fiyat tanımlanmayan tüm firmalara yeni tarife uygulanacaktır.");
-        setShowSuccessModal(true);
-
-        // Veriyi yenile
-        const resData = await fetch(`${BASE_URL}/masterboss-data`, { headers: { "Authorization": `Bearer ${token}` } });
-        const jsonData = await resData.json();
-        if(jsonData.success) setData(jsonData);
-      } else {
-        toast.error(result.error || "Hata oluştu!", { id: toastId });
-      }
-    } catch (err) {
       toast.error("Bağlantı hatası", { id: toastId });
     } finally {
       setIsSaving(false);
@@ -780,41 +748,17 @@ useEffect(() => {
                   </div>
               </div>
               
-              {/* Sistem Genel Fiyatlandırması */}
-              <div className="bg-white/5 border border-white/10 backdrop-blur-lg shadow-xl rounded-2xl p-4 sm:p-5 mb-6 flex flex-col md:flex-row items-start md:items-center gap-4 justify-between">
-                  <div className="w-full md:w-auto">
-                      <h4 className="text-sm sm:text-base text-white font-bold flex items-center gap-2 mb-1"><Database size={16} className="text-blue-500" /> Sistem Genel Fiyatlandırması (Oto-Zam)</h4>
-                      <p className="text-[11px] sm:text-xs text-neutral-500 leading-tight">Özel fiyat tanımlanmayan tüm firmalara otomatik uygulanacak sabit paket ve varlık başı fiyatı buradan değiştirebilirsiniz.</p>
-                  </div>
-                  <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-3 w-full md:w-auto">
-                      <div className="flex gap-2 w-full sm:w-auto">
-                        <div className="relative w-full sm:w-28">
-                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500 text-[10px] sm:text-xs font-bold">Sabit:</span>
-                            <input 
-                                type="number" 
-                                value={globalPricingForm.base} 
-                                onChange={(e) => setGlobalPricingForm({...globalPricingForm, base: Number(e.target.value)})}
-                                className="w-full bg-neutral-950 border border-neutral-700 text-white rounded-lg py-2 pl-12 pr-2 outline-none focus:border-blue-500 text-xs sm:text-sm font-bold"
-                            />
-                        </div>
-                        <div className="relative w-full sm:w-28">
-                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500 text-[10px] sm:text-xs font-bold">Varlık:</span>
-                            <input 
-                                type="number" 
-                                value={globalPricingForm.asset} 
-                                onChange={(e) => setGlobalPricingForm({...globalPricingForm, asset: Number(e.target.value)})}
-                                className="w-full bg-neutral-950 border border-neutral-700 text-white rounded-lg py-2 pl-14 pr-2 outline-none focus:border-blue-500 text-xs sm:text-sm font-bold"
-                            />
-                        </div>
-                      </div>
-                      <button 
-                          onClick={handleUpdateGlobalPricing} 
-                          disabled={isSaving}
-                          className="w-full sm:w-auto bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg font-bold text-xs sm:text-sm whitespace-nowrap transition-colors"
-                      >
-                          Kaydet (Zam Yap)
-                      </button>
-                  </div>
+              <div className="bg-white/5 border border-white/10 backdrop-blur-lg shadow-xl rounded-2xl p-4 sm:p-5 mb-6">
+                <h4 className="text-sm sm:text-base text-white font-bold flex items-center gap-2 mb-1"><Database size={16} className="text-blue-500" /> Asansör adedine göre fiyat politikası</h4>
+                <p className="text-[11px] sm:text-xs text-neutral-500 leading-tight mb-4">Aylık ve yıllık tutarlar KDV dahildir. 500 ve üzeri için firmaya özel teklif tanımlanır.</p>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                  {PRICING_TIERS.map((tier) => {
+                    const monthly = getPlanPrice(tier.minElevators, 'monthly').price;
+                    const annual = getPlanPrice(tier.minElevators, 'annual').price;
+                    return <div key={tier.id} className="rounded-xl border border-white/10 bg-neutral-950/70 p-3"><div className="text-[10px] font-bold text-neutral-400">{tier.minElevators}–{tier.maxElevators} asansör</div><div className="mt-2 text-sm font-black text-white">₺{Number(monthly).toLocaleString('tr-TR')} / ay</div><div className="mt-1 text-[10px] font-bold text-blue-300">₺{Number(annual).toLocaleString('tr-TR')} / yıl</div></div>;
+                  })}
+                  <div className="rounded-xl border border-blue-400/30 bg-blue-950/30 p-3"><div className="text-[10px] font-bold text-neutral-400">500+ asansör</div><div className="mt-2 text-sm font-black text-white">Özel teklif</div><div className="mt-1 text-[10px] font-bold text-blue-300">Firma bazında</div></div>
+                </div>
               </div>
 
               {/* Firma Filtreleme Sekmeleri - YATAY SCROLL İPTAL, FLEX-WRAP YAPILDI */}
@@ -856,8 +800,8 @@ useEffect(() => {
                           <td className="px-4 py-3 sm:px-6 sm:py-4">
                             <div className="font-medium text-white flex items-center gap-1 sm:gap-2">
                                 {c.company_name}
-                                {(c.custom_base_price !== null || c.custom_per_asset_price !== null) && (
-                                    <span className="bg-purple-500/20 text-purple-400 border border-purple-500/30 px-1 py-0.5 sm:px-1.5 rounded text-[8px] sm:text-[9px] font-black uppercase tracking-widest" title="Bu firma genel zamlardan etkilenmez">ÖZEL FİYAT</span>
+                                {(c.custom_monthly_price !== null || c.custom_annual_price !== null) && (
+                                    <span className="bg-purple-500/20 text-purple-400 border border-purple-500/30 px-1 py-0.5 sm:px-1.5 rounded text-[8px] sm:text-[9px] font-black uppercase tracking-widest" title="500+ asansör için firma bazında özel fiyat">500+ ÖZEL</span>
                                 )}
                             </div>
                             <div className="text-[11px] sm:text-sm text-neutral-500">{c.owner_name}</div>
@@ -881,17 +825,18 @@ useEffect(() => {
                           </td>
                           <td className="px-4 py-3 sm:px-6 sm:py-4 text-neutral-400 text-[11px] sm:text-sm">
                             <div>Varlık: <span className="text-white">{c.total_assets}</span></div>
+                            <div>Asansör: <span className="text-white">{c.total_elevators}</span></div>
                             <div>Personel: <span className="text-white">{c.total_staff}</span></div>
                             <div>İş: <span className="text-white">{c.total_jobs || 0}</span> · Müşteri: <span className="text-white">{c.total_customers || 0}</span></div>
                             <div>Stok: <span className="text-white">{c.total_stock || 0}</span></div>
                           </td>
                           <td className="px-4 py-3 sm:px-6 sm:py-4 text-[11px] sm:text-sm">
                             {(() => {
-                              const economics = getSubscriptionEconomics(c, c.total_assets, globalPricing);
+                              const economics = getSubscriptionEconomics(c, c.total_elevators, globalPricing);
                               return economics.billable ? (
                                 <div>
                                   <div className="font-bold text-emerald-300">₺{economics.monthlyCharge.toLocaleString('tr-TR')}</div>
-                                  <div className="text-[10px] text-neutral-500">paket + varlık</div>
+                                  <div className="text-[10px] text-neutral-500">{economics.billingInterval === 'annual' ? 'yıllık planın aylık karşılığı' : 'aylık plan'}</div>
                                 </div>
                               ) : (
                                 <div>
@@ -938,8 +883,8 @@ useEffect(() => {
                                 setManageForm({ 
                                   subscriptionStatus: c.subscription_status || 'trialing', 
                                   freeMonths: c.free_months_balance !== undefined && c.free_months_balance !== null ? c.free_months_balance : '', 
-                                  customDiscount: c.custom_base_price !== undefined && c.custom_base_price !== null ? c.custom_base_price : '', 
-                                  customAssetPrice: c.custom_per_asset_price !== undefined && c.custom_per_asset_price !== null ? c.custom_per_asset_price : '',
+                                  customMonthlyPrice: c.custom_monthly_price !== undefined && c.custom_monthly_price !== null ? c.custom_monthly_price : '', 
+                                  customAnnualPrice: c.custom_annual_price !== undefined && c.custom_annual_price !== null ? c.custom_annual_price : '',
                                   cancelTrial: false,
                                   hasMasterbossGift: Number(c.has_masterboss_gift) === 1
                                 }); 
@@ -957,8 +902,8 @@ useEffect(() => {
                                     setManageForm({
                                       subscriptionStatus: fullCompany.subscription_status || 'trialing',
                                       freeMonths: fullCompany.free_months_balance ?? '',
-                                      customDiscount: fullCompany.custom_base_price ?? '',
-                                      customAssetPrice: fullCompany.custom_per_asset_price ?? '',
+                                      customMonthlyPrice: fullCompany.custom_monthly_price ?? '',
+                                      customAnnualPrice: fullCompany.custom_annual_price ?? '',
                                       cancelTrial: false,
                                       hasMasterbossGift: Number(fullCompany.has_masterboss_gift) === 1
                                     });
@@ -1171,24 +1116,24 @@ useEffect(() => {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-neutral-800 pt-4">
-                <div className="col-span-1 md:col-span-2"><label className="block text-xs font-black text-purple-400 uppercase tracking-wider">Özel Fiyatlandırma (Opsiyonel)</label><p className="text-[10px] text-neutral-500 mb-2">Eğer buraya değer girerseniz, sistem genelindeki zamlar bu firmayı etkilemez. Sıfırlamak için içini boş bırakın.</p></div>
+                <div className="col-span-1 md:col-span-2"><label className="block text-xs font-black text-purple-400 uppercase tracking-wider">500+ Asansör Özel Teklifi</label><p className="text-[10px] text-neutral-500 mb-2">Anlaşılan KDV dahil aylık ve yıllık fiyatları girin. Her iki fiyat tanımlanınca 500+ asansör ekleme onaylanabilir. Temizlemek için alanı boş bırakın.</p></div>
                 <div>
-                  <label className="block text-xs font-semibold text-neutral-400 mb-1">Sabit Paket Ücreti (₺)</label>
+                  <label className="block text-xs font-semibold text-neutral-400 mb-1">Aylık özel fiyat (₺, KDV dahil)</label>
                   <input 
                     type="number" 
-                    placeholder={`Sistem Geneli: ${globalPricing?.base || 0}₺`}
-                    value={manageForm.customDiscount} 
-                    onChange={(e) => setManageForm({...manageForm, customDiscount: e.target.value})}
+                    min="1"
+                    value={manageForm.customMonthlyPrice} 
+                    onChange={(e) => setManageForm({...manageForm, customMonthlyPrice: e.target.value})}
                     className="w-full bg-neutral-950 border border-neutral-700 text-white rounded-xl py-3 px-4 outline-none focus:border-purple-500 transition-colors placeholder-neutral-600 font-bold text-sm md:text-base"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-neutral-400 mb-1">Varlık Başı Ücret (₺)</label>
+                  <label className="block text-xs font-semibold text-neutral-400 mb-1">Yıllık özel fiyat (₺, KDV dahil)</label>
                   <input 
                     type="number" 
-                    placeholder={`Sistem Geneli: ${globalPricing?.asset || 0}₺`}
-                    value={manageForm.customAssetPrice} 
-                    onChange={(e) => setManageForm({...manageForm, customAssetPrice: e.target.value})}
+                    min="1"
+                    value={manageForm.customAnnualPrice} 
+                    onChange={(e) => setManageForm({...manageForm, customAnnualPrice: e.target.value})}
                     className="w-full bg-neutral-950 border border-neutral-700 text-white rounded-xl py-3 px-4 outline-none focus:border-purple-500 transition-colors placeholder-neutral-600 font-bold text-sm md:text-base"
                   />
                 </div>
@@ -1458,12 +1403,10 @@ useEffect(() => {
                   ) : infoDetails ? (
                     <div className="space-y-4 sm:space-y-6">
                       {(() => {
-                        const economics = infoDetails.economics || getSubscriptionEconomics(infoCompany, infoDetails.assets, globalPricing);
-                        const basePrice = Number(economics.basePrice) || 0;
-                        const assetPrice = Number(economics.assetPrice) || 0;
+                        const economics = infoDetails.economics || getSubscriptionEconomics(infoCompany, infoDetails.elevators, globalPricing);
                         const assetCount = Number(economics.assetCount ?? infoDetails.assets) || 0;
-                        const assetRevenue = Number(economics.assetTotal) || 0;
                         const totalRevenue = Number(economics.monthlyCharge) || 0;
+                        const periodPrice = Number(economics.currentPeriodPrice) || 0;
                         const billable = Boolean(economics.billable);
                         const hasFreeMonth = Number(infoCompany.free_months_balance || 0) > 0;
                         const cloudflareAllocation = getCloudflareCostAllocation(infoCompany, companyInsights, cloudflareBilling);
@@ -1513,22 +1456,22 @@ useEffect(() => {
                               </h4>
                               <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4 border-b border-neutral-700 pb-4 mb-4">
                                 <div>
-                                  <div className="text-[10px] sm:text-xs text-neutral-500 mb-0.5 sm:mb-1">Taban Paket</div>
-                                  <div className="text-base sm:text-lg font-bold text-white">
-                                    ₺{billable ? basePrice : 0}
-                                  </div>
-                                  {hasFreeMonth && <div className="text-[8px] sm:text-[10px] text-rose-400 font-bold uppercase mt-0.5 sm:mt-1">Ref. İndirimi</div>}
+                                  <div className="text-[10px] sm:text-xs text-neutral-500 mb-0.5 sm:mb-1">Fiyat paketi</div>
+                                  <div className="text-base sm:text-lg font-bold text-white">{economics.tier === 'custom' ? '500+ özel teklif' : economics.tier === 'free' ? 'Ücretsiz' : `${economics.tier} asansör`}</div>
+                                  <div className="text-[8px] sm:text-[10px] text-neutral-500 uppercase mt-0.5 sm:mt-1">{economics.billingInterval === 'annual' ? 'Yıllık' : 'Aylık'} · KDV dahil</div>
+                                  {hasFreeMonth && <div className="text-[8px] sm:text-[10px] text-rose-400 font-bold uppercase mt-0.5 sm:mt-1">Ücretsiz kullanım hakkı</div>}
                                 </div>
                                 <div>
-                                  <div className="text-[10px] sm:text-xs text-neutral-500 mb-0.5 sm:mb-1">Varlık Kazanç ({assetPrice}₺)</div>
-                                  <div className="text-base sm:text-lg font-bold text-blue-400">₺{billable ? assetRevenue : 0}</div>
-                                  <div className="text-[8px] sm:text-[10px] text-neutral-500 uppercase mt-0.5 sm:mt-1">{assetCount} Cihaz</div>
+                                  <div className="text-[10px] sm:text-xs text-neutral-500 mb-0.5 sm:mb-1">Plan tutarı</div>
+                                  <div className="text-base sm:text-lg font-bold text-blue-400">{economics.customQuoteRequired ? 'Teklif gerekli' : `₺${periodPrice.toLocaleString('tr-TR')}`}</div>
+                                  <div className="text-[8px] sm:text-[10px] text-neutral-500 uppercase mt-0.5 sm:mt-1">{assetCount} asansör · dönem toplamı</div>
                                 </div>
                                 <div className="col-span-2 md:col-span-1">
-                                  <div className="text-[10px] sm:text-xs font-bold text-neutral-400 mb-0.5 sm:mb-1 uppercase">Aylık Ücretli Gelir</div>
+                                  <div className="text-[10px] sm:text-xs font-bold text-neutral-400 mb-0.5 sm:mb-1 uppercase">Hesaplanan aylık gelir karşılığı</div>
                                   <div className="text-lg sm:text-xl font-black text-white">₺{totalRevenue.toLocaleString('tr-TR')}</div>
                                 </div>
                               </div>
+                              {Number(economics.pendingProrataAmount || 0) > 0 && <div className="mt-3 rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 text-xs text-amber-200">Bekleyen yıllık dönem farkı: ₺{Number(economics.pendingProrataAmount).toLocaleString('tr-TR')} (KDV dahil)</div>}
 
                               <div className="mt-4 rounded-xl border border-sky-400/20 bg-sky-400/5 p-3 text-xs text-sky-200">
                                 <div className="font-bold">Hesap kuralı</div>
@@ -1599,12 +1542,12 @@ useEffect(() => {
 
                       <div className="grid grid-cols-2 gap-3 sm:gap-4 border-t border-neutral-700/50 pt-3 sm:pt-4">
                          <div>
-                           <div className="text-[9px] sm:text-xs text-neutral-500 mb-0.5 sm:mb-1">Özel Tanımlı Fiyat (Aylık)</div>
-                           <div className="text-xs sm:text-sm font-medium text-amber-400">{(infoCompany.custom_base_price !== null && infoCompany.custom_base_price !== undefined) ? `₺${infoCompany.custom_base_price}` : `Sistem Geneli (${globalPricing?.base || 0}₺)`}</div>
+                           <div className="text-[9px] sm:text-xs text-neutral-500 mb-0.5 sm:mb-1">500+ aylık özel fiyat</div>
+                           <div className="text-xs sm:text-sm font-medium text-amber-400">{infoCompany.custom_monthly_price ? `₺${Number(infoCompany.custom_monthly_price).toLocaleString('tr-TR')}` : 'Teklif tanımlanmadı'}</div>
                          </div>
                          <div>
-                           <div className="text-[9px] sm:text-xs text-neutral-500 mb-0.5 sm:mb-1">Özel Varlık Ücreti</div>
-                           <div className="text-xs sm:text-sm font-medium text-amber-400">{(infoCompany.custom_per_asset_price !== null && infoCompany.custom_per_asset_price !== undefined) ? `₺${infoCompany.custom_per_asset_price}` : `Sistem Geneli (${globalPricing?.asset || 0}₺)`}</div>
+                           <div className="text-[9px] sm:text-xs text-neutral-500 mb-0.5 sm:mb-1">500+ yıllık özel fiyat</div>
+                           <div className="text-xs sm:text-sm font-medium text-amber-400">{infoCompany.custom_annual_price ? `₺${Number(infoCompany.custom_annual_price).toLocaleString('tr-TR')}` : 'Teklif tanımlanmadı'}</div>
                          </div>
                          <div>
                            <div className="text-[9px] sm:text-xs text-neutral-500 mb-0.5 sm:mb-1">Tanımlı Hediye / Ücretsiz Ay</div>
@@ -1683,7 +1626,7 @@ function AnalyticsDeck({
   }, { jobs: 0, photos: 0, monthlyPhotos: 0, stock: 0, bomTemplates: 0, purchaseOrders: 0, pendingPurchaseOrders: 0, customers: 0, suppliers: 0, faults: 0, activeFaults: 0, emergencies: 0, activeEmergencies: 0, income: 0, expense: 0 });
   const platformEconomics = companyInsights.reduce((totals, company) => {
     const details = company.details || {};
-    const economics = company.economics || getSubscriptionEconomics(company, details.assets, globalPricing);
+    const economics = company.economics || getSubscriptionEconomics(company, details.elevators, globalPricing);
     const billable = Boolean(economics.billable);
     if (billable) {
       totals.subscriptionRevenue += Number(economics.monthlyCharge) || 0;

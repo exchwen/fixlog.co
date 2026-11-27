@@ -48,6 +48,7 @@ export default function RegisterPage() {
     password: '',
     referredByCode: '',
   });
+  const [legalAccepted, setLegalAccepted] = useState(false);
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -75,6 +76,7 @@ export default function RegisterPage() {
 
   const handleEmailRegister = async (e) => {
     e.preventDefault();
+    if (!legalAccepted) return setError('Kullanım koşullarını ve KVKK Aydınlatma Metni\'ni kabul etmelisiniz.');
     if (formData.companyName.length < 3) return setError('Firma adını girin.');
     if (!formData.email?.trim()) return setError('E-posta adresi girin.');
     if (!formData.password || formData.password.length < 6) {
@@ -100,6 +102,9 @@ export default function RegisterPage() {
           sector: formData.sector,
           slug,
           referredByCode: formData.referredByCode,
+          billingInterval: new URLSearchParams(window.location.search).get('billing') === 'annual' ? 'annual' : 'monthly',
+          legalAccepted: true,
+          legalAcceptedAt: new Date().toISOString(),
         }),
       });
 
@@ -138,6 +143,8 @@ export default function RegisterPage() {
   };
 
   const handleFinalize = async () => {
+    if (!legalAccepted)
+      return setError('Kullanım koşullarını ve KVKK Aydınlatma Metni\'ni kabul etmelisiniz.');
     if (formData.companyName.trim().length < 3)
       return setError('Firma adı girin.');
     setIsLoading(true);
@@ -159,6 +166,9 @@ export default function RegisterPage() {
           sector: formData.sector,
           slug,
           referredByCode: formData.referredByCode,
+          billingInterval: new URLSearchParams(window.location.search).get('billing') === 'annual' ? 'annual' : 'monthly',
+          legalAccepted: true,
+          legalAcceptedAt: new Date().toISOString(),
         }),
       });
 
@@ -291,9 +301,22 @@ export default function RegisterPage() {
                       />
                     </div>
                   </div>
+                  <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">
+                    <input
+                      type="checkbox"
+                      required
+                      checked={legalAccepted}
+                      onChange={(e) => setLegalAccepted(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-blue-600"
+                    />
+                    <span>
+                      <a href="/kullanim-kosullari" target="_blank" className="font-bold text-blue-700 underline">Kullanım Koşullarını</a> ve{' '}
+                      <a href="/kvkk" target="_blank" className="font-bold text-blue-700 underline">KVKK Aydınlatma Metni</a>ni okudum ve kabul ediyorum.
+                    </span>
+                  </label>
                   <button
                     type="submit"
-                    disabled={isLoading}
+                    disabled={isLoading || !legalAccepted}
                     className="w-full bg-blue-600 hover:bg-blue-700 text-white py-4 rounded-xl font-bold text-sm shadow-xl shadow-blue-600/20 active:scale-95 transition-all mt-4 flex items-center justify-center gap-2 disabled:opacity-70"
                   >
                     {isLoading ? <Loader2 className="animate-spin w-5 h-5" /> : 'Hesabı Oluştur'}
@@ -311,7 +334,7 @@ export default function RegisterPage() {
                 
                 <button
                   onClick={handleGoogleRegister}
-                  disabled={isLoading}
+                  disabled={isLoading || !legalAccepted}
                   className="w-full flex items-center justify-center gap-3 bg-white border-2 border-gray-100 rounded-xl px-4 py-4 text-sm font-bold text-gray-700 hover:bg-gray-50 hover:border-gray-200 active:scale-95 shadow-sm transition-all disabled:opacity-70"
                 >
                   <img
@@ -369,9 +392,22 @@ export default function RegisterPage() {
                         placeholder="Referans Kodu (Opsiyonel)"
                       />
                   </div>
+                  <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">
+                    <input
+                      type="checkbox"
+                      required
+                      checked={legalAccepted}
+                      onChange={(e) => setLegalAccepted(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-blue-600"
+                    />
+                    <span>
+                      <a href="/kullanim-kosullari" target="_blank" className="font-bold text-blue-700 underline">Kullanım Koşullarını</a> ve{' '}
+                      <a href="/kvkk" target="_blank" className="font-bold text-blue-700 underline">KVKK Aydınlatma Metni</a>ni okudum ve kabul ediyorum.
+                    </span>
+                  </label>
                   <button
                     onClick={handleFinalize}
-                    disabled={isLoading}
+                    disabled={isLoading || !legalAccepted}
                     className="w-full bg-gray-900 hover:bg-gray-800 text-white py-4 rounded-xl font-bold text-sm shadow-xl active:scale-95 transition-all flex items-center justify-center gap-2 disabled:opacity-70 mt-4"
                   >
                     {isLoading ? <Loader2 className="animate-spin w-5 h-5" /> : 'Kurulumu Bitir ve Başla'}

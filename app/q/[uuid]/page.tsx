@@ -25,6 +25,7 @@ export default function AssetScanPage() {
   // Form ve İstek State'leri
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [faultForm, setFaultForm] = useState({ name: '', phone: '', description: '' });
+  const [faultKvkkAccepted, setFaultKvkkAccepted] = useState(false);
 
   // Logo Arka Plan Rengi
   const [logoBgColor, setLogoBgColor] = useState<string>('#ffffff');
@@ -260,7 +261,8 @@ export default function AssetScanPage() {
     const body = { 
       uuid: asset?.uuid || uuid, 
       company_slug: asset?.company_slug,
-      ...faultForm 
+      ...faultForm,
+      kvkkAccepted: faultKvkkAccepted
     };
     try {
       const res = await fetch(`${API_URL}/public/report-fault`, {
@@ -272,6 +274,7 @@ export default function AssetScanPage() {
         setShowSuccessAlert(true);
         setShowFaultModal(false);
         setFaultForm({ name: '', phone: '', description: '' });
+        setFaultKvkkAccepted(false);
       } else {
         setShowErrorAlert({ show: true, message: "Bir sorun oluştu. Lütfen doğrudan arama butonunu kullanınız." });
       }
@@ -581,9 +584,16 @@ export default function AssetScanPage() {
                       placeholder="Sorunu kısaca açıklayın..."
                     />
                  </div>
+                 <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">
+                    <input type="checkbox" required checked={faultKvkkAccepted} onChange={(e) => setFaultKvkkAccepted(e.target.checked)} className="mt-0.5 h-4 w-4 accent-amber-600" />
+                    <span>
+                      Ad, telefon ve arıza bilgilerimin arıza hizmetinin yürütülmesi için işleneceğini kabul ediyorum.
+                      <a href="/kvkk" target="_blank" className="ml-1 font-bold text-blue-700 underline">KVKK Metni</a>
+                    </span>
+                 </label>
 
                  <button 
-                   type="submit" disabled={isSubmitting}
+                    type="submit" disabled={isSubmitting || !faultKvkkAccepted}
                    className="w-full mt-4 bg-slate-900 hover:bg-slate-800 text-amber-400 py-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-lg disabled:opacity-70 active:scale-95"
                  >
                    {isSubmitting ? 'Gönderiliyor...' : 'Talebi Gönder'}

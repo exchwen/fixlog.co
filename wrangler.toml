@@ -6,6 +6,7 @@ compatibility_date = "2024-03-28"
 binding = "DB" 
 database_name = "fixlog" 
 database_id = "e765c5e3-c2d5-4744-b2dd-bf18f8d79f7d" 
+migrations_dir = "migrations/deploy"
 
 [[r2_buckets]]
 binding = "BUCKET"
