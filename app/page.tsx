@@ -300,9 +300,6 @@ export default function LandingPage() {
 
   const [infoModalContent, setInfoModalContent] = useState<{ title: string, content: string } | null>(null);
 
-  // PWA Açılış Ekranı Yükleniyor Kontrolü
-  const [isChecking, setIsChecking] = useState(true);
-
   const openInfoModal = (title: string, content: string) => {
     setInfoModalContent({ title, content });
     window.history.pushState({ modal: 'infoModal' }, '');
@@ -388,8 +385,7 @@ export default function LandingPage() {
     if (patronToken && !isTokenValid(patronToken)) localStorage.removeItem('patron_authToken');
     if (staffToken && !isTokenValid(staffToken)) localStorage.removeItem('staff_authToken');
 
-    // İkisi de yoksa veya geçersizse (yani yeni girmişse) landing page'i göster
-    setIsChecking(false);
+    // Public landing HTML is rendered on the server; authenticated users are redirected above.
   }, [router]);
 
   useEffect(() => {
@@ -484,16 +480,6 @@ const faqJsonLd = {
   })),
 };
 
-// Uygulama PWA olarak açılırken kim olduğunu bulana kadar beyaz ekran çıkmasın diye şık bir yükleyici
-if (isChecking) {
-  return (
-    <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-center text-white">
-      <img src="/icons/icon-192x192.png" alt="FixLog Logo" className="w-16 h-16 mb-4 animate-pulse object-contain drop-shadow-[0_0_15px_rgba(59,130,246,0.5)]" />
-      <span className="font-black tracking-widest text-[11px] uppercase opacity-50">Uygulama Hazırlanıyor...</span>
-    </div>
-  );
-}
-
 return (
   <div className="min-h-[100dvh] bg-white text-gray-900 font-sans selection:bg-blue-100 selection:text-blue-900 overflow-x-hidden flex flex-col relative">
     
@@ -509,14 +495,14 @@ return (
     {/* HEADER */}
       <header className="sticky top-0 z-50 bg-white/90 backdrop-blur-lg border-b border-gray-100">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <img src="/icons/icon-192x192.png" alt="FixLog Logo" className="w-8 h-8 object-contain" />
-            <span translate="no" className="notranslate text-xl font-black tracking-tight text-gray-900">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <img src="/icons/icon-192x192.png" alt="FixLog Logo" className="w-7 h-7 sm:w-8 sm:h-8 object-contain" />
+            <span translate="no" className="notranslate text-lg sm:text-xl font-black tracking-tight text-gray-900">
               {t.brand}
             </span>
           </div>
-          <div className="flex items-center gap-2 sm:gap-4">
-            <button onClick={handleLogin} className="flex items-center gap-1.5 text-gray-600 hover:text-blue-600 text-sm font-bold transition-all active:scale-95">
+          <div className="flex items-center gap-1 sm:gap-4">
+            <button onClick={handleLogin} className="flex min-h-11 items-center gap-1 sm:gap-1.5 text-gray-600 hover:text-blue-600 text-xs sm:text-sm font-bold transition-all active:scale-95">
               <LogIn className="w-4 h-4" /> <span className="hidden sm:inline">Patron Girişi</span><span className="sm:hidden">Giriş</span>
             </button>
             <button onClick={() => setIsStaffModalOpen(true)} className="hidden md:flex items-center gap-1.5 text-gray-600 hover:text-blue-600 text-sm font-bold transition-all active:scale-95">
@@ -528,7 +514,10 @@ return (
             <button onClick={handleRegister} className="hidden md:flex bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-full text-sm font-bold transition-all shadow-md shadow-blue-600/20 items-center gap-2 hover:scale-105 active:scale-95">
               {t.tryFree}
             </button>
-            <button onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)} className="md:hidden text-gray-600 p-2 hover:bg-gray-100 rounded-lg transition-colors active:scale-95 ml-1">
+            <button onClick={handleRegister} className="md:hidden min-h-11 bg-blue-600 hover:bg-blue-700 text-white px-2 sm:px-3.5 py-2.5 rounded-xl text-[11px] sm:text-xs font-bold shadow-sm active:scale-95">
+              Ücretsiz
+            </button>
+            <button onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)} aria-label={isMobileMenuOpen ? 'Menüyü kapat' : 'Menüyü aç'} aria-expanded={isMobileMenuOpen} className="md:hidden min-h-11 min-w-11 flex items-center justify-center text-gray-600 hover:bg-gray-100 rounded-lg transition-colors active:scale-95">
               {isMobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
             </button>
           </div>
@@ -561,20 +550,20 @@ return (
 
       <main className="flex-1">
         
-        <section className="relative pt-12 md:pt-20 pb-16 md:pb-24 overflow-hidden px-4 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-blue-50/70 via-white to-white">
+        <section className="relative pt-10 sm:pt-12 md:pt-20 pb-12 sm:pb-16 md:pb-24 overflow-hidden px-4 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-blue-50/70 via-white to-white">
           <div className="max-w-5xl mx-auto text-center relative z-10">
-            <motion.h1 initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} className="text-3xl sm:text-5xl lg:text-6xl font-black text-gray-900 tracking-tight mb-5 leading-[1.15]">
+            <motion.h1 initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} className="text-[clamp(2rem,8vw,3rem)] sm:text-5xl lg:text-6xl font-black text-gray-900 tracking-tight mb-4 sm:mb-5 leading-[1.12]">
               {t.heroTitle1} <br className="hidden sm:block" />
               <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-600 via-blue-500 to-amber-500">
                 {t.heroTitle2}
               </span>
             </motion.h1>
 
-            <motion.p initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }} className="text-sm sm:text-lg text-gray-600 mb-10 max-w-2xl mx-auto leading-relaxed px-2 font-medium">
+            <motion.p initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }} className="text-[15px] sm:text-lg text-gray-600 mb-7 sm:mb-10 max-w-2xl mx-auto leading-relaxed px-1 sm:px-2 font-medium">
               {t.heroDesc}
             </motion.p>
 
-            <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }} className="flex flex-col sm:flex-row justify-center gap-3 mb-16 sm:mb-20 px-4">
+            <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }} className="flex flex-col sm:flex-row justify-center gap-2.5 sm:gap-3 mb-10 sm:mb-20 px-0 sm:px-4">
               <button onClick={handleRegister} className="bg-gray-900 hover:bg-gray-800 text-white px-8 py-4 sm:py-3.5 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-3 shadow-xl shadow-gray-900/20 w-full sm:w-auto active:scale-95">
                 <img src="https://www.svgrepo.com/show/475656/google-color.svg" alt="Google" className="w-5 h-5 bg-white rounded-full p-0.5" />
                 {t.tryFree}
@@ -591,10 +580,10 @@ return (
             <motion.div initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.3 }} className="relative mx-auto max-w-5xl text-left group px-2 sm:px-0">
               <div className="absolute -inset-1 bg-gradient-to-r from-blue-600 via-blue-400 to-amber-500 rounded-[2rem] blur-2xl opacity-30 group-hover:opacity-50 transition duration-700"></div>
               
-              <div className="relative bg-white border border-gray-200/80 rounded-[1.5rem] shadow-2xl overflow-hidden flex flex-col md:flex-row h-[600px] md:h-[500px] ring-1 ring-gray-100 transition-all duration-500">
+              <div className="relative bg-white border border-gray-200/80 rounded-2xl sm:rounded-[1.5rem] shadow-2xl overflow-hidden flex flex-col md:flex-row h-[440px] sm:h-[600px] md:h-[500px] ring-1 ring-gray-100 transition-all duration-500">
                 
                 {/* Sol Menü */}
-                <div className="w-full md:w-60 bg-[#F8FAFC] border-b md:border-b-0 md:border-r border-gray-200 p-2 md:p-5 flex flex-row md:flex-col gap-2 z-10 overflow-x-auto md:overflow-y-auto custom-scrollbar items-center md:items-stretch shrink-0">
+                <div role="group" aria-label="Ürün önizleme bölümleri" className="w-full md:w-60 bg-[#F8FAFC] border-b md:border-b-0 md:border-r border-gray-200 p-1.5 sm:p-2 md:p-5 flex flex-row md:flex-col gap-1.5 sm:gap-2 z-10 overflow-x-auto md:overflow-y-auto custom-scrollbar items-center md:items-stretch shrink-0 snap-x">
                   <div className="hidden md:flex items-center gap-2.5 mb-6 px-2">
                     <img src="/icons/icon-192x192.png" alt="FixLog Logo" className="w-8 h-8 object-contain drop-shadow-sm" />
                     <span className="font-black text-gray-900 text-base tracking-tight">FixLog.co</span>
@@ -619,8 +608,9 @@ return (
                   ].map((item) => (
                     <button
                       key={item.id}
+                      aria-pressed={mockupTab === item.id}
                       onClick={() => setMockupTab(item.id)}
-                      className={`flex items-center gap-2 md:gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold transition-all duration-200 whitespace-nowrap shrink-0 ${
+                      className={`flex items-center gap-2 md:gap-3 px-3 py-2.5 sm:px-3.5 rounded-xl text-xs sm:text-sm font-bold transition-all duration-200 whitespace-nowrap shrink-0 snap-start min-h-11 ${
                         mockupTab === item.id ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20 md:translate-x-1' : 'text-gray-500 hover:bg-gray-100 hover:text-blue-600'
                       }`}
                     >
@@ -643,8 +633,8 @@ return (
 
                 {/* Ana İçerik */}
                 <div className="flex-1 bg-white flex flex-col overflow-hidden relative z-10">
-                  <div className="h-16 border-b border-gray-100 flex items-center justify-between px-5 sm:px-8 bg-white shrink-0">
-                    <div className="text-base font-black text-gray-800 tracking-tight truncate pr-2">
+                  <div className="h-14 sm:h-16 border-b border-gray-100 flex items-center justify-between px-3 sm:px-8 bg-white shrink-0">
+                    <div className="text-sm sm:text-base font-black text-gray-800 tracking-tight truncate pr-2">
                       {mockupTab === 'dashboard' && 'İşletme Özeti'}
                       {mockupTab === 'personel' && 'Yönetici ve Usta Atamaları'}
                       {mockupTab === 'isler' && 'İş Kayıtları ve Planlama'}
@@ -661,7 +651,7 @@ return (
                       {mockupTab === 'finans' && 'Gelir / Gider Analizi'}
                       {mockupTab === 'destek' && 'Destek ve Yardım'}
                     </div>
-                    <div className="flex items-center gap-5 text-gray-400 shrink-0">
+                    <div className="flex items-center gap-3 sm:gap-5 text-gray-400 shrink-0">
                       <Search className="w-5 h-5 cursor-pointer hover:text-blue-600 transition-colors" />
                       <div className="relative">
                         <Bell className="w-5 h-5 cursor-pointer hover:text-blue-600 transition-colors" />
@@ -670,23 +660,23 @@ return (
                     </div>
                   </div>
 
-                  <div className="p-5 sm:p-8 flex-1 overflow-y-auto bg-gray-50/50 custom-scrollbar">
+                  <div className="p-3 sm:p-8 flex-1 overflow-y-auto bg-gray-50/50 custom-scrollbar">
                     <AnimatePresence mode="wait">
                       <motion.div key={mockupTab} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.2 }} className="h-full flex flex-col gap-4 sm:gap-6">
                         
                         {/* 1. DASHBOARD TAB */}
                         {mockupTab === 'dashboard' && (
                           <>
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-5">
-                              <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm">
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-5">
+                              <div className="bg-white p-3 sm:p-5 rounded-xl sm:rounded-2xl border border-gray-100 shadow-sm">
                                 <div className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Bu Ay Ciro</div>
                                 <div className="text-2xl lg:text-3xl font-black text-gray-900">₺145.250</div>
                               </div>
-                              <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm">
+                              <div className="bg-white p-3 sm:p-5 rounded-xl sm:rounded-2xl border border-gray-100 shadow-sm">
                                 <div className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Bekleyen İş</div>
                                 <div className="text-2xl lg:text-3xl font-black text-amber-600">12 Adet</div>
                               </div>
-                              <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm">
+                              <div className="bg-white p-3 sm:p-5 rounded-xl sm:rounded-2xl border border-gray-100 shadow-sm col-span-2 sm:col-span-1">
                                 <div className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Sahadaki Ekip</div>
                                 <div className="text-2xl lg:text-3xl font-black text-blue-600">8 Usta</div>
                               </div>
@@ -993,9 +983,9 @@ return (
         </section>
 
         {/* ASANSÖR FİRMALARININ ÇÖZDÜĞÜ SORUNLAR */}
-        <section className="py-16 md:py-24 bg-white px-4">
+        <section className="py-12 sm:py-16 md:py-24 bg-white px-4">
           <div className="max-w-7xl mx-auto">
-            <div className="max-w-3xl mx-auto text-center mb-12">
+            <div className="max-w-3xl mx-auto text-center mb-8 sm:mb-12">
               <span className="bg-amber-100 text-amber-800 px-4 py-1.5 rounded-full font-black tracking-widest uppercase text-[10px] mb-4 inline-block">GÜNLÜK OPERASYONLAR İÇİN</span>
               <h2 className="text-3xl md:text-4xl font-black text-gray-900 tracking-tight mb-4">Fixlog hangi sorunları çözüyor?</h2>
               <p className="text-gray-600 leading-relaxed">Bakım firmalarında sık karşılaşılan takip ve koordinasyon yükünü, asansör odaklı dijital iş akışlarına dönüştürün.</p>
@@ -1021,14 +1011,14 @@ return (
         </section>
 
         {/* ÖZELLİKLER */}
-        <section id="features" className="relative py-16 md:py-24 bg-gray-50/50 border-y border-gray-100 overflow-hidden">
+        <section id="features" className="relative py-12 sm:py-16 md:py-24 bg-gray-50/50 border-y border-gray-100 overflow-hidden scroll-mt-20">
           
           <div className="absolute top-0 left-1/4 w-[500px] h-[500px] bg-blue-100/40 rounded-full blur-3xl mix-blend-multiply pointer-events-none hidden md:block"></div>
           <div className="absolute bottom-0 right-1/4 w-[500px] h-[500px] bg-amber-50/60 rounded-full blur-3xl mix-blend-multiply pointer-events-none hidden md:block"></div>
 
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
             
-            <div className="text-center mb-12 md:mb-20">
+            <div className="text-center mb-8 sm:mb-12 md:mb-20 px-1">
               <span className="bg-blue-100 text-blue-700 px-4 py-1.5 rounded-full font-black tracking-widest uppercase text-[10px] mb-4 inline-block shadow-sm">GÜÇLÜ ALTYAPI</span>
               <h2 className="text-3xl md:text-4xl lg:text-5xl font-black text-gray-900 mb-5 tracking-tight">
                 Asansör bakım ekibinizin ihtiyaç duyduğu araçlar
@@ -1082,7 +1072,7 @@ return (
         </section>
 
         {/* PAKETLER VE SIKÇA SORULAN SORULAR */}
-        <section id="fiyatlandirma" className="relative overflow-hidden bg-gradient-to-b from-slate-50 via-white to-blue-50/60 px-4 py-14 md:py-20">
+        <section id="fiyatlandirma" className="relative overflow-hidden bg-gradient-to-b from-slate-50 via-white to-blue-50/60 px-4 py-12 sm:py-14 md:py-20 scroll-mt-20">
           <div className="pointer-events-none absolute -left-24 top-20 h-64 w-64 rounded-full bg-blue-200/30 blur-3xl" />
           <div className="pointer-events-none absolute -right-24 bottom-24 h-72 w-72 rounded-full bg-indigo-200/30 blur-3xl" />
           <div className="relative mx-auto max-w-5xl">
@@ -1286,13 +1276,13 @@ return (
   {isDemoModalOpen && (
     <motion.div
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-gray-900/60 backdrop-blur-sm px-4 py-6 overflow-y-auto"
+      className="fixed inset-0 z-[120] flex items-center justify-center bg-gray-900/60 backdrop-blur-sm px-3 py-3 sm:px-4 sm:py-6 overflow-y-auto"
       onClick={() => setIsDemoModalOpen(false)}
     >
       <motion.div
         initial={{ scale: 0.96, opacity: 0, y: 10 }} animate={{ scale: 1, opacity: 1, y: 0 }} exit={{ scale: 0.96, opacity: 0, y: 10 }}
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-3xl p-6 md:p-8 shadow-2xl w-full max-w-lg border border-gray-100 my-auto"
+        className="bg-white rounded-2xl sm:rounded-3xl p-5 sm:p-6 md:p-8 shadow-2xl w-full max-w-lg max-h-[calc(100dvh-1.5rem)] overflow-y-auto border border-gray-100 my-auto"
       >
         <div className="flex justify-between items-start mb-2">
           <div>

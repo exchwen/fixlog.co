@@ -8,8 +8,6 @@ export const viewport: Viewport = {
   themeColor: "#0f172a",
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false, // Mobil uygulama (PWA) hissiyatı için zoom kapalı
 };
 
 export const metadata: Metadata = {
@@ -66,6 +64,35 @@ export default function RootLayout({
   return (
     <html lang="tr">
       <head>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify({
+              "@context": "https://schema.org",
+              "@graph": [
+                {
+                  "@type": "Organization",
+                  "@id": "https://fixlog.co/#organization",
+                  name: "FixLog.co",
+                  url: "https://fixlog.co/",
+                  logo: {
+                    "@type": "ImageObject",
+                    url: "https://fixlog.co/icons/icon-512x512.png",
+                  },
+                },
+                {
+                  "@type": "WebSite",
+                  "@id": "https://fixlog.co/#website",
+                  url: "https://fixlog.co/",
+                  name: "FixLog.co",
+                  alternateName: "FixLog",
+                  inLanguage: "tr-TR",
+                  publisher: { "@id": "https://fixlog.co/#organization" },
+                },
+              ],
+            }),
+          }}
+        />
         {/* 🚀 GOOGLE SEARCH CONSOLE DOĞRULAMA KODU */}
         <meta name="google-site-verification" content="OHA0sINLXAbEuPKjXi84t-Fp-X0FnZXFKE4aSOnAVus" />
         <meta name="google-site-verification" content="v16zHF6vWvcfrlqRJ6TOEw4ZMvmnIDlaYVSjze3npV8" />
