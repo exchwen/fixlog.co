@@ -92,6 +92,12 @@ var worker_default = {
       const currentTier = getPricingTier(currentCount);
       const nextTier = getPricingTier(proposedCount);
       if (proposedCount < currentCount || currentTier.id === nextTier.id) return { allowed: true };
+      if (
+        currentTier.monthlyPrice === 0
+        && currentTier.annualPrice === 0
+        && nextTier.monthlyPrice === 0
+        && nextTier.annualPrice === 0
+      ) return { allowed: true };
       const company = await env.DB.prepare(
         "SELECT subscription_status, billing_interval, billing_period_start, billing_cycle_anchor, custom_monthly_price, custom_annual_price FROM companies WHERE slug = ?"
       ).bind(slug || "").first();
@@ -3404,13 +3410,13 @@ Otomatik olarak size atand\u0131!`,
                 WHERE (
                   subscription_status = 'trialing'
                   AND trial_ends_at < ?
-                  AND COALESCE((SELECT SUM(CASE WHEN CAST(COALESCE(a.elevator_count, 1) AS INTEGER) > 0 THEN CAST(COALESCE(a.elevator_count, 1) AS INTEGER) ELSE 1 END) FROM assets a WHERE a.company_slug = companies.slug), 0) > 0
+                  AND COALESCE((SELECT SUM(CASE WHEN CAST(COALESCE(a.elevator_count, 1) AS INTEGER) > 0 THEN CAST(COALESCE(a.elevator_count, 1) AS INTEGER) ELSE 1 END) FROM assets a WHERE a.company_slug = companies.slug), 0) > 20
                 )
                 OR (
                   subscription_status = 'active'
                   AND billing_cycle_anchor < ?
                   AND slug NOT IN (SELECT company_slug FROM company_rewards WHERE free_months_balance > 0)
-                  AND COALESCE((SELECT SUM(CASE WHEN CAST(COALESCE(a.elevator_count, 1) AS INTEGER) > 0 THEN CAST(COALESCE(a.elevator_count, 1) AS INTEGER) ELSE 1 END) FROM assets a WHERE a.company_slug = companies.slug), 0) > 0
+                  AND COALESCE((SELECT SUM(CASE WHEN CAST(COALESCE(a.elevator_count, 1) AS INTEGER) > 0 THEN CAST(COALESCE(a.elevator_count, 1) AS INTEGER) ELSE 1 END) FROM assets a WHERE a.company_slug = companies.slug), 0) > 20
                 )
             `).bind(lockCutoff.toISOString(), lockCutoff.toISOString()).run();
       const msgCutoff = new Date(now);

@@ -101,6 +101,12 @@ const { daysLeft, showWarning, warningType, warningMessage, warningTitle } = use
       return { daysLeft: null, showWarning: false, warningType: type, warningMessage: '', warningTitle: '' };
   }
 
+  const rawElevatorCount = data?.elevator_count ?? data?.stats?.elevators ?? data?.assets?.length;
+  const elevatorCount = Number(rawElevatorCount);
+  if (rawElevatorCount !== undefined && Number.isFinite(elevatorCount) && elevatorCount >= 0 && elevatorCount <= 20) {
+      return { daysLeft: null, showWarning: false, warningType: type, warningMessage: '', warningTitle: '' };
+  }
+
   if (subStatus === 'trialing' && data?.trial_ends_at) {
       endDateStr = data.trial_ends_at;
       type = 'trial';
@@ -328,7 +334,7 @@ const { daysLeft, showWarning, warningType, warningMessage, warningTitle } = use
   const totalAssetsCount = data?.stats?.assets || data?.assets?.length || 0;
   const totalStockTypes = data?.stats?.stock || stock.length;
 
-  const { usagePaid, totalSystemProfit, currentUsageBill, baseMonthlyFee, referralCredits, finalBill, referralCode, subStatus, nextBillingDate, activeReferrals, isExempt, billingInterval, requiresCustomQuote, pendingProrataAmount } = useMemo(() => {
+  const { usagePaid, totalSystemProfit, currentUsageBill, baseMonthlyFee, referralCredits, finalBill, referralCode, subStatus, nextBillingDate, activeReferrals, isExempt, billingInterval, requiresCustomQuote, pendingProrataAmount, isFreePlan } = useMemo(() => {
     const earliestDate = jobs.length > 0 
       ? new Date(Math.min(...jobs.map((j: any) => new Date(j.created_at || new Date()).getTime()))) 
       : new Date();
@@ -344,6 +350,7 @@ const { daysLeft, showWarning, warningType, warningMessage, warningTitle } = use
     const customAnnualPrice = Number(data?.custom_annual_price || 0) || null;
     const isCustomPlan = pricing.id === 'custom' && (!customMonthlyPrice || !customAnnualPrice);
     const selectedPrice = pricing.id === 'custom' ? interval === 'annual' ? customAnnualPrice : customMonthlyPrice : pricing.price;
+    const freePlan = !exemptStatus && !isCustomPlan && (elevatorCount === 0 || Number(selectedPrice || 0) === 0);
     const baseFee = Number(pricing.id === 'custom' ? customMonthlyPrice : pricing.monthlyEquivalent) || 0;
     const cUsageBill = exemptStatus || elevatorCount === 0 || isCustomPlan ? 0 : Number(selectedPrice || 0);
     const uPaid = exemptStatus ? 0 : finalMonthsUsed * baseFee;
@@ -386,7 +393,8 @@ const aReferrals = data?.free_months_balance || 0; // Kumbarada biriken toplam h
         hasMasterbossGift: exemptStatus,
         billingInterval: interval,
         requiresCustomQuote: isCustomPlan,
-        pendingProrataAmount: Number(data?.pending_prorata_amount || 0)
+        pendingProrataAmount: Number(data?.pending_prorata_amount || 0),
+        isFreePlan: freePlan
     };
   }, [jobs, totalJobs, totalLifetimePhotos, totalAssetsCount, data]);
 
@@ -1633,10 +1641,12 @@ const aReferrals = data?.free_months_balance || 0; // Kumbarada biriken toplam h
                                   <Star size={10} className="fill-white" /> HEDİYE KULLANIM
                               </div>
                           )}
-                          <div className="text-[10px] text-slate-400 font-black uppercase tracking-widest mb-1 flex items-center gap-1.5"><Activity size={14}/> {pendingProrataAmount > 0 ? 'Bekleyen yıllık plan farkı' : billingInterval === 'annual' ? 'Yıllık Plan Ücreti' : 'Aylık Plan Ücreti'}</div>
+                          <div className="text-[10px] text-slate-400 font-black uppercase tracking-widest mb-1 flex items-center gap-1.5"><Activity size={14}/> {isFreePlan ? (totalAssetsCount === 0 ? 'Ücretsiz kullanım' : 'Ücretsiz plan · 1–20 asansör') : pendingProrataAmount > 0 ? 'Bekleyen yıllık plan farkı' : billingInterval === 'annual' ? 'Yıllık Plan Ücreti' : 'Aylık Plan Ücreti'}</div>
                           
                           {requiresCustomQuote ? (
                               <div className="text-xl sm:text-2xl font-black text-white mt-1 mb-2">Özel teklif gerekli</div>
+                          ) : isFreePlan ? (
+                              <div className="text-2xl sm:text-3xl font-black text-emerald-400 mt-1 mb-2">₺0 · Ücretsiz</div>
                           ) : referralCredits > 0 && pendingProrataAmount <= 0 ? (
                               <div className="flex items-end gap-2 mt-1 mb-2">
                                   <div className="text-2xl sm:text-3xl font-black text-emerald-400">₺{(pendingProrataAmount || finalBill).toLocaleString('tr-TR')}</div>
@@ -1658,7 +1668,7 @@ const aReferrals = data?.free_months_balance || 0; // Kumbarada biriken toplam h
                           <div className="text-[9px] text-slate-500 font-medium pt-2 border-t border-white/5 mt-auto flex justify-between items-center">
                              <div>
                                  <span className="block text-slate-400 font-bold mb-0.5">Seçili fatura dönemi:</span>
-                                 {billingInterval === 'annual' ? 'Yıllık' : 'Aylık'} · KDV dahil
+                                 {isFreePlan ? 'Ücretsiz' : `${billingInterval === 'annual' ? 'Yıllık' : 'Aylık'} · KDV dahil`}
                              </div>
                              <div className="text-right">
                                  <span className="block text-slate-400 font-bold mb-0.5">Tahmini toplam kullanım:</span>

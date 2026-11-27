@@ -170,7 +170,7 @@ const PAIN_POINTS = [
 const t = {
   brand: 'FixLog.co',
   login: 'Giriş Yap',
-  tryFree: '30 Gün Ücretsiz Dene',
+  tryFree: 'Ücretsiz Başlayın',
   heroTitle1: 'Asansör bakım operasyonunuzu',
   heroTitle2: 'tek merkezden yönetin',
   heroDesc:
@@ -324,7 +324,11 @@ export default function LandingPage() {
 const PRICING_FAQS = [
   {
     question: 'FixLog.co ücretsiz deneme sunuyor mu?',
-    answer: 'Tüm paketlerde kredi kartı gerektirmeyen 30 günlük ücretsiz deneme vardır.',
+    answer: '1–20 asansör paketi ücretsizdir. 21 ve üzeri asansör paketlerinde kredi kartı gerektirmeyen 30 günlük deneme vardır.',
+  },
+  {
+    question: '1–20 asansör için ücret öder miyim?',
+    answer: 'Hayır. 1–20 asansörü yöneten firmalar FixLog.co’yu ücretsiz kullanabilir.',
   },
   {
     question: 'FixLog.co fiyatı nasıl belirleniyor?',
@@ -332,7 +336,7 @@ const PRICING_FAQS = [
   },
   {
     question: 'Yıllık ödeme seçeneğinde ne kadar tasarruf edilir?',
-    answer: 'Yıllık paket ücreti, aynı paketin 12 aylık ödemesine göre daha düşüktür; paket bazındaki tasarruf fiyat kartlarında gösterilir.',
+    answer: '21 ve üzeri asansör paketlerinde yıllık ödeme, aylık ödemeye kıyasla daha avantajlıdır. 1–20 asansör paketi ücretsizdir.',
   },
   {
     question: '500 ve üzeri asansör için fiyat nedir?',
@@ -357,7 +361,7 @@ const jsonLd = {
     {
       "@type": "AggregateOffer",
       "name": "Aylık asansör bakım yazılımı paketleri",
-      "lowPrice": "440",
+      "lowPrice": "0",
       "highPrice": "3300",
       "priceCurrency": "TRY",
       "offerCount": "5"
@@ -365,7 +369,7 @@ const jsonLd = {
     {
       "@type": "AggregateOffer",
       "name": "Yıllık asansör bakım yazılımı paketleri",
-      "lowPrice": "4800",
+      "lowPrice": "0",
       "highPrice": "36000",
       "priceCurrency": "TRY",
       "offerCount": "5"
@@ -983,62 +987,93 @@ return (
               <button onClick={handleRegister} className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 px-6 py-3.5 text-white font-bold text-sm shadow-lg shadow-blue-600/20 transition-colors">
                 Asansör firmanız için ücretsiz deneyin <ArrowRight className="w-4 h-4" />
               </button>
-              <p className="mt-3 text-xs text-gray-500">30 günlük deneme · Kredi kartı gerekmez</p>
+              <p className="mt-3 text-xs text-gray-500">1–20 asansör ücretsiz · 21+ paketlerde 30 gün deneme</p>
             </div>
           </div>
         </section>
 
         {/* PAKETLER VE SIKÇA SORULAN SORULAR */}
-        <section id="fiyatlandirma" className="py-16 md:py-24 bg-gray-50 px-4">
-          <div className="max-w-7xl mx-auto">
-            <div className="max-w-3xl mx-auto text-center mb-8">
-              <span className="bg-blue-100 text-blue-800 px-4 py-1.5 rounded-full font-black tracking-widest uppercase text-[10px] mb-4 inline-block">ŞEFFAF FİYATLANDIRMA</span>
-              <h2 className="text-3xl md:text-4xl font-black text-gray-900 tracking-tight mb-4">Asansör sayınıza göre net fiyat</h2>
-              <p className="text-gray-600 leading-relaxed">Tüm özellikler ve kullanıcılar pakete dahildir. Fiyatlar KDV dahildir; yalnızca yönettiğiniz asansör adedine göre belirlenir.</p>
+        <section id="fiyatlandirma" className="relative overflow-hidden bg-gradient-to-b from-slate-50 via-white to-blue-50/60 px-4 py-20 md:py-28">
+          <div className="pointer-events-none absolute -left-32 top-20 h-80 w-80 rounded-full bg-blue-200/30 blur-3xl" />
+          <div className="pointer-events-none absolute -right-32 bottom-24 h-96 w-96 rounded-full bg-indigo-200/30 blur-3xl" />
+          <div className="relative mx-auto max-w-6xl">
+            <div className="mx-auto mb-10 max-w-3xl text-center">
+              <span className="mb-4 inline-flex items-center rounded-full border border-blue-100 bg-white/80 px-4 py-2 text-[10px] font-black uppercase tracking-[0.2em] text-blue-700 shadow-sm">Şeffaf fiyatlandırma</span>
+              <h2 className="mb-4 text-3xl font-black tracking-tight text-slate-950 md:text-5xl">İlk 20 asansör ücretsiz.</h2>
+              <p className="text-base leading-relaxed text-slate-600 md:text-lg">Asansör sayınız arttıkça uygun pakete geçin. Tüm ücretli paketlerde tüm özellikler ve kullanıcılar dahildir; fiyatlara KDV dahildir.</p>
             </div>
 
-            <div className="flex justify-center mb-8">
-              <div className="inline-flex rounded-2xl border border-gray-200 bg-white p-1.5 shadow-sm" role="group" aria-label="Fatura dönemi">
-                <button type="button" onClick={() => setBillingInterval('monthly')} aria-pressed={billingInterval === 'monthly'} className={`rounded-xl px-5 py-3 text-sm font-bold transition-colors ${billingInterval === 'monthly' ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-50'}`}>Aylık</button>
-                <button type="button" onClick={() => setBillingInterval('annual')} aria-pressed={billingInterval === 'annual'} className={`rounded-xl px-5 py-3 text-sm font-bold transition-colors ${billingInterval === 'annual' ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-50'}`}>Yıllık <span className="ml-1 text-[10px]">Tasarruflu</span></button>
+            <div className="mb-8 flex flex-col items-center gap-3">
+              <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Fatura dönemi</span>
+              <div className="inline-flex rounded-2xl border border-slate-200/80 bg-white/90 p-1.5 shadow-lg shadow-slate-200/50 backdrop-blur" role="group" aria-label="Fatura dönemi">
+                <button type="button" onClick={() => setBillingInterval('monthly')} aria-pressed={billingInterval === 'monthly'} className={`rounded-xl px-6 py-3 text-sm font-bold transition-all ${billingInterval === 'monthly' ? 'bg-slate-950 text-white shadow-md' : 'text-slate-600 hover:bg-slate-100'}`}>Aylık</button>
+                <button type="button" onClick={() => setBillingInterval('annual')} aria-pressed={billingInterval === 'annual'} className={`rounded-xl px-6 py-3 text-sm font-bold transition-all ${billingInterval === 'annual' ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20' : 'text-slate-600 hover:bg-slate-100'}`}>Yıllık <span className="ml-1 text-[10px] opacity-80">indirimli</span></button>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
               {PRICING_TIERS.map((tier) => {
                 const pricing = getPlanPrice(tier.minElevators, billingInterval);
+                const isFree = pricing.price === 0;
                 return (
-                  <article key={tier.id} className="rounded-3xl border border-gray-200 bg-white p-5 shadow-sm flex flex-col">
-                    <h3 className="text-sm font-black text-gray-900">{tier.minElevators}–{tier.maxElevators} asansör</h3>
-                    <div className="mt-5">
-                      <p className="text-2xl font-black text-gray-900">₺{Number(pricing.price).toLocaleString('tr-TR')}</p>
-                      <p className="mt-1 text-xs font-bold text-gray-500">{billingInterval === 'annual' ? 'yıllık' : 'aylık'} · KDV dahil</p>
-                      {billingInterval === 'annual' ? (
-                        <>
-                          <p className="mt-3 text-xs text-gray-600">Aylık karşılığı ₺{Number(pricing.monthlyEquivalent).toLocaleString('tr-TR')}</p>
-                          <p className="mt-1 text-xs font-bold text-emerald-700">₺{Number(pricing.annualSavings).toLocaleString('tr-TR')} tasarruf</p>
-                        </>
-                      ) : (
-                        <p className="mt-3 text-xs text-gray-500">Aylık ödeme</p>
+                  <article key={tier.id} className={`group relative overflow-hidden rounded-[1.75rem] border p-6 transition-all duration-200 hover:-translate-y-1 sm:p-7 ${isFree ? 'border-blue-200 bg-gradient-to-br from-blue-50 via-white to-white shadow-lg shadow-blue-100/70' : 'border-slate-200/80 bg-white/90 shadow-md shadow-slate-200/40 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-100/60'}`}>
+                    {isFree && <div className="absolute right-0 top-0 h-28 w-28 rounded-bl-full bg-blue-100/60" />}
+                    <div className="relative flex items-start justify-between gap-4">
+                      <div>
+                        <p className="mb-2 text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">FixLog paketi</p>
+                        <h3 className="text-lg font-black tracking-tight text-slate-950">{tier.minElevators}–{tier.maxElevators} asansör</h3>
+                      </div>
+                      {isFree ? (
+                        <span className="rounded-full bg-blue-600 px-3 py-1.5 text-[10px] font-black uppercase tracking-wide text-white">Ücretsiz</span>
+                      ) : billingInterval === 'annual' ? (
+                        <span className="rounded-full bg-emerald-50 px-3 py-1.5 text-[10px] font-black text-emerald-700">₺{Number(pricing.annualSavings).toLocaleString('tr-TR')} avantaj</span>
+                      ) : null}
+                    </div>
+
+                    <div className="relative mt-8">
+                      <div className="flex items-baseline gap-2">
+                        <span className="text-4xl font-black tracking-tight text-slate-950">₺{Number(pricing.price).toLocaleString('tr-TR')}</span>
+                        {!isFree && <span className="text-sm font-semibold text-slate-500">/{billingInterval === 'annual' ? 'yıl' : 'ay'}</span>}
+                      </div>
+                      <p className="mt-2 text-sm font-semibold text-slate-500">{isFree ? 'Her zaman ücretsiz' : 'KDV dahil'}</p>
+                      {billingInterval === 'annual' && !isFree && (
+                        <p className="mt-4 inline-flex rounded-lg bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600">Aylık karşılığı ₺{Number(pricing.monthlyEquivalent).toLocaleString('tr-TR')}</p>
                       )}
                     </div>
-                    <button type="button" onClick={() => handleRegisterForInterval(billingInterval)} className="mt-5 w-full rounded-xl bg-blue-600 px-3 py-3 text-sm font-black text-white transition-colors hover:bg-blue-700">
-                      30 gün ücretsiz dene
-                    </button>
+
+                    <div className="mt-6 border-t border-slate-100 pt-5">
+                      <p className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+                        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-100 text-xs font-black text-emerald-700">✓</span>
+                        Tüm özellikler ve kullanıcılar dahil
+                      </p>
+                    </div>
                   </article>
                 );
               })}
-              <article className="rounded-3xl border border-blue-200 bg-blue-50 p-5 shadow-sm flex flex-col">
-                <h3 className="text-sm font-black text-gray-900">500+ asansör</h3>
-                <p className="mt-5 text-2xl font-black text-gray-900">Özel fiyat</p>
-                <p className="mt-1 text-xs font-bold text-gray-600">İhtiyaca göre teklif</p>
-                <a href="https://wa.me/905457846752?text=500%20ve%20%C3%BCzeri%20asans%C3%B6r%20i%C3%A7in%20fiyat%20teklifi%20almak%20istiyorum." target="_blank" rel="noopener noreferrer" className="mt-auto pt-5">
-                  <span className="block w-full rounded-xl bg-gray-900 px-3 py-3 text-center text-sm font-black text-white transition-colors hover:bg-gray-800">Teklif iste</span>
+              <article className="relative flex flex-col overflow-hidden rounded-[1.75rem] border border-slate-800 bg-slate-950 p-6 text-white shadow-xl shadow-slate-300/50 sm:p-7">
+                <div className="absolute -right-12 -top-12 h-40 w-40 rounded-full bg-blue-500/20 blur-2xl" />
+                <div className="relative">
+                  <p className="mb-2 text-[10px] font-black uppercase tracking-[0.18em] text-blue-300">Kurumsal çözüm</p>
+                  <h3 className="text-lg font-black tracking-tight">500+ asansör</h3>
+                  <p className="mt-8 text-3xl font-black tracking-tight">Özel fiyat</p>
+                  <p className="mt-2 text-sm text-slate-300">İhtiyacınıza göre teklif hazırlayalım.</p>
+                </div>
+                <a href="https://wa.me/905457846752?text=500%20ve%20%C3%BCzeri%20asans%C3%B6r%20i%C3%A7in%20fiyat%20teklifi%20almak%20istiyorum." target="_blank" rel="noopener noreferrer" className="relative mt-auto pt-8">
+                  <span className="block w-full rounded-xl bg-white px-4 py-3 text-center text-sm font-black text-slate-950 transition hover:bg-blue-50">Özel teklif iste</span>
                 </a>
               </article>
             </div>
 
-            <p className="mt-6 text-center text-xs text-gray-500">Tüm paketlerde kredi kartı gerektirmeyen 30 günlük ücretsiz deneme vardır. Otomatik tahsilat yapılmaz.</p>
+            <div className="mt-8 flex flex-col items-center justify-between gap-5 rounded-3xl border border-slate-200/80 bg-white/90 p-6 shadow-lg shadow-slate-200/40 backdrop-blur sm:flex-row sm:p-8">
+              <div className="text-center sm:text-left">
+                <h3 className="text-lg font-black text-slate-950">Hemen başlayın</h3>
+                <p className="mt-1 text-sm leading-relaxed text-slate-600">1–20 asansör ücretsiz. 21 ve üzeri paketlerde 30 gün ücretsiz deneme, kredi kartı gerekmez.</p>
+              </div>
+              <button type="button" onClick={() => handleRegisterForInterval(billingInterval)} className="inline-flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 py-3.5 text-sm font-black text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700 sm:w-auto">
+                Ücretsiz hesap oluştur <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-4 text-center text-xs text-slate-500">Otomatik tahsilat yapılmaz.</p>
 
             <div className="mx-auto mt-16 max-w-3xl">
               <h2 className="text-center text-2xl md:text-3xl font-black text-gray-900 mb-7">Sıkça sorulan sorular</h2>
@@ -1064,7 +1099,7 @@ return (
                   Hemen Ücretsiz Kurun
                 </h2>
                 <p className="text-gray-400 mb-8 md:mb-10 text-sm md:text-base font-medium">
-                  Kredi kartı gerekmez. 30 gün boyunca tüm özellikleri deneyin.
+                  1–20 asansör ücretsiz. 21+ paketlerde kredi kartı gerekmeden 30 gün deneyin.
                 </p>
                 <div className="mb-6">
                   <label className="block text-[11px] font-black text-gray-400 mb-2 uppercase tracking-widest">

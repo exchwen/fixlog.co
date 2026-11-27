@@ -26,6 +26,7 @@ export default function BillingTab({ data, settingsForm = {}, companySlug = '', 
     trialEndsAt,
     requiresCustomQuote,
     pendingProrataAmount,
+    isFreePlan,
   } = React.useMemo(() => {
     const rawElevators = data?.elevator_count ?? settingsForm?.elevator_count ?? data?.stats?.assets ?? data?.assets?.length ?? 0;
     const elevatorsCount = Math.max(0, Number(rawElevators) || 0);
@@ -39,6 +40,7 @@ export default function BillingTab({ data, settingsForm = {}, companySlug = '', 
     const customAnnualPrice = Number(data?.custom_annual_price || 0) || null;
     const requiresCustom = isCustom && (!customMonthlyPrice || !customAnnualPrice);
     const selectedPrice = isCustom ? interval === 'annual' ? customAnnualPrice : customMonthlyPrice : pricing.price;
+    const freePlan = !exemptStatus && !requiresCustom && (elevatorsCount === 0 || Number(selectedPrice || 0) === 0);
     const monthlyEquivalent = Number(isCustom ? customMonthlyPrice : pricing.monthlyEquivalent) || 0;
     const cUsageBill = exemptStatus || elevatorsCount === 0 || requiresCustom ? 0 : Number(selectedPrice || 0);
     const referralDiscount = !exemptStatus && aReferrals > 0 && elevatorsCount > 0
@@ -59,6 +61,7 @@ export default function BillingTab({ data, settingsForm = {}, companySlug = '', 
       trialEndsAt: tEndsAt,
       requiresCustomQuote: requiresCustom,
       pendingProrataAmount: Number(data?.pending_prorata_amount || 0),
+      isFreePlan: freePlan,
     };
   }, [data, settingsForm]);
 
@@ -107,10 +110,10 @@ export default function BillingTab({ data, settingsForm = {}, companySlug = '', 
                     <p className="mt-1 text-xs text-emerald-800">500 ve üzeri asansör için teklif almak üzere bizimle iletişime geçin.</p>
                     <a href="https://wa.me/905457846752?text=500%20ve%20%C3%BCzeri%20asans%C3%B6r%20i%C3%A7in%20fiyat%20teklifi%20almak%20istiyorum." target="_blank" rel="noopener noreferrer" className="mt-4 inline-flex w-full items-center justify-center rounded-xl bg-[#25D366] px-4 py-3 text-sm font-black text-white shadow-sm transition hover:bg-[#1fb85a] sm:w-auto">Teklif iste · WhatsApp</a>
                   </>
-                ) : totalElevatorsCount === 0 ? (
+                ) : totalElevatorsCount === 0 || isFreePlan ? (
                   <>
                     <h4 className="text-sm font-black text-emerald-900">Ücretsiz kullanım</h4>
-                    <p className="mt-1 text-xs text-emerald-800">Hesabınızda asansör kaydı olmadığı sürece plan ücreti alınmaz.</p>
+                    <p className="mt-1 text-xs text-emerald-800">{totalElevatorsCount === 0 ? 'Asansör ekleyene kadar plan ücreti alınmaz.' : '1–20 asansör için plan ücreti alınmaz.'}</p>
                   </>
                 ) : (
                   <>
@@ -144,6 +147,13 @@ export default function BillingTab({ data, settingsForm = {}, companySlug = '', 
                         </span>
                         <span className="block text-[9px] font-black text-purple-600 tracking-widest leading-tight bg-purple-50 py-1.5 px-2 rounded-lg border border-purple-200 shadow-sm">
                             Faturanız FixLog.co tarafından karşılanıyor.
+                        </span>
+                    </>
+                ) : isFreePlan ? (
+                    <>
+                        <span className="block text-lg font-black mb-1 text-emerald-600">Ücretsiz Plan</span>
+                        <span className="block text-[10px] font-bold text-emerald-700 uppercase mb-1.5">
+                            {totalElevatorsCount === 0 ? 'Asansör ekleyene kadar' : '1–20 asansör için'}
                         </span>
                     </>
                 ) : subStatus === 'trialing' ? (
