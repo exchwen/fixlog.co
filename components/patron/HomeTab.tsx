@@ -103,8 +103,15 @@ const { daysLeft, showWarning, warningType, warningMessage, warningTitle } = use
 
   const rawElevatorCount = data?.elevator_count ?? data?.stats?.elevators ?? data?.assets?.length;
   const elevatorCount = Number(rawElevatorCount);
-  if (rawElevatorCount !== undefined && Number.isFinite(elevatorCount) && elevatorCount >= 0 && elevatorCount <= 20) {
-      return { daysLeft: null, showWarning: false, warningType: type, warningMessage: '', warningTitle: '' };
+  if (rawElevatorCount !== undefined && Number.isFinite(elevatorCount) && elevatorCount >= 0) {
+      const interval = data?.billing_interval === 'annual' ? 'annual' : 'monthly';
+      const pricing = getPlanPrice(elevatorCount, interval, data?.pricing_config);
+      const selectedPrice = pricing.id === 'custom'
+        ? Number(data?.[interval === 'annual' ? 'custom_annual_price' : 'custom_monthly_price'] || 0) || null
+        : Number(pricing.price || 0);
+      if (selectedPrice === 0) {
+        return { daysLeft: null, showWarning: false, warningType: type, warningMessage: '', warningTitle: '' };
+      }
   }
 
   if (subStatus === 'trialing' && data?.trial_ends_at) {
@@ -345,7 +352,7 @@ const { daysLeft, showWarning, warningType, warningMessage, warningTitle } = use
           const exemptStatus = data?.has_masterboss_gift === 1 || data?.has_masterboss_gift === true || String(data?.has_masterboss_gift) === 'true';
     const elevatorCount = Math.max(0, Number(data?.elevator_count ?? totalAssetsCount) || 0);
     const interval = data?.billing_interval === 'annual' ? 'annual' : 'monthly';
-    const pricing = getPlanPrice(elevatorCount, interval);
+    const pricing = getPlanPrice(elevatorCount, interval, data?.pricing_config);
     const customMonthlyPrice = Number(data?.custom_monthly_price || 0) || null;
     const customAnnualPrice = Number(data?.custom_annual_price || 0) || null;
     const isCustomPlan = pricing.id === 'custom' && (!customMonthlyPrice || !customAnnualPrice);
@@ -1641,7 +1648,7 @@ const aReferrals = data?.free_months_balance || 0; // Kumbarada biriken toplam h
                                   <Star size={10} className="fill-white" /> HEDİYE KULLANIM
                               </div>
                           )}
-                          <div className="text-[10px] text-slate-400 font-black uppercase tracking-widest mb-1 flex items-center gap-1.5"><Activity size={14}/> {isFreePlan ? (totalAssetsCount === 0 ? 'Ücretsiz kullanım' : 'Ücretsiz plan · 1–20 asansör') : pendingProrataAmount > 0 ? 'Bekleyen yıllık plan farkı' : billingInterval === 'annual' ? 'Yıllık Plan Ücreti' : 'Aylık Plan Ücreti'}</div>
+                          <div className="text-[10px] text-slate-400 font-black uppercase tracking-widest mb-1 flex items-center gap-1.5"><Activity size={14}/> {isFreePlan ? (totalAssetsCount === 0 ? 'Ücretsiz kullanım' : 'Ücretsiz plan') : pendingProrataAmount > 0 ? 'Bekleyen yıllık plan farkı' : billingInterval === 'annual' ? 'Yıllık Plan Ücreti' : 'Aylık Plan Ücreti'}</div>
                           
                           {requiresCustomQuote ? (
                               <div className="text-xl sm:text-2xl font-black text-white mt-1 mb-2">Özel teklif gerekli</div>

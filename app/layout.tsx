@@ -68,6 +68,7 @@ export default function RootLayout({
       <head>
         {/* 🚀 GOOGLE SEARCH CONSOLE DOĞRULAMA KODU */}
         <meta name="google-site-verification" content="OHA0sINLXAbEuPKjXi84t-Fp-X0FnZXFKE4aSOnAVus" />
+        <meta name="google-site-verification" content="v16zHF6vWvcfrlqRJ6TOEw4ZMvmnIDlaYVSjze3npV8" />
       </head>
       <body>
         {children}

@@ -1,4 +1,23 @@
-import { calculateProratedUpgrade, getPlanPrice, getPricingTier, PRICING_TIERS } from "./lib/pricing.mjs";
+import { calculateProratedUpgrade, getPlanPrice, getPricingTier, validatePricingTiers } from "./lib/pricing.mjs";
+
+const loadGlobalPricing = async (db) => {
+  const result = await db.prepare("SELECT key, value FROM system_settings WHERE key IN ('global_pricing_tiers', 'global_pricing_updated_at')").all();
+  const settings = new Map((result.results || []).map((row) => [row.key, row.value]));
+  const tiersJson = settings.get("global_pricing_tiers");
+  if (!tiersJson) throw new Error("Sistem fiyatlandırma yapılandırması bulunamadı.");
+
+  let tiers;
+  try {
+    tiers = JSON.parse(tiersJson);
+  } catch {
+    throw new Error("Sistem fiyatlandırma yapılandırması geçerli JSON değil.");
+  }
+
+  return {
+    tiers: validatePricingTiers(tiers),
+    updatedAt: settings.get("global_pricing_updated_at") || null
+  };
+};
 
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
@@ -89,8 +108,9 @@ var worker_default = {
       return Number.isSafeInteger(count) && count > 0 ? count : null;
     };
     const checkPlanUpgrade = async (slug, currentCount, proposedCount, accepted) => {
-      const currentTier = getPricingTier(currentCount);
-      const nextTier = getPricingTier(proposedCount);
+      const globalPricing = await loadGlobalPricing(env.DB);
+      const currentTier = getPricingTier(currentCount, globalPricing);
+      const nextTier = getPricingTier(proposedCount, globalPricing);
       if (proposedCount < currentCount || currentTier.id === nextTier.id) return { allowed: true };
       if (
         currentTier.monthlyPrice === 0
@@ -107,7 +127,7 @@ var worker_default = {
         };
       }
       const interval = company?.billing_interval === "annual" ? "annual" : "monthly";
-      const nextPrice = getPlanPrice(proposedCount, interval);
+      const nextPrice = getPlanPrice(proposedCount, interval, globalPricing);
       const monthlyPrice = nextTier.id === "custom" ? Number(company?.custom_monthly_price || 0) : nextPrice.monthlyPrice;
       const annualPrice = nextTier.id === "custom" ? Number(company?.custom_annual_price || 0) : nextPrice.annualPrice;
       if (nextTier.id === "custom" && (monthlyPrice <= 0 || annualPrice <= 0)) {
@@ -137,10 +157,10 @@ var worker_default = {
         const remainingDays = Math.ceil((periodEnd - now) / 86400000);
         const periodDays = Math.ceil((periodEnd - periodStart) / 86400000);
         if (nextTier.id === "custom") {
-          const previousAnnualPrice = Number(getPlanPrice(currentCount, "annual").annualPrice || 0);
+          const previousAnnualPrice = Number(getPlanPrice(currentCount, "annual", globalPricing).annualPrice || 0);
           prorataAmount = Math.round(Math.max(0, annualPrice - previousAnnualPrice) * Math.min(remainingDays, periodDays) / periodDays);
         } else {
-          prorataAmount = calculateProratedUpgrade(currentCount, proposedCount, remainingDays, periodDays);
+          prorataAmount = calculateProratedUpgrade(currentCount, proposedCount, remainingDays, periodDays, globalPricing);
         }
       }
       if (!accepted) {
@@ -377,6 +397,7 @@ auth_key=${PUSHER_KEY}&auth_timestamp=${timestamp}&auth_version=${authVersion}&b
       const publicRoutes = [
         "/register",
         "/get-slug",
+        "/get-pricing-config",
         "/staff-login",
         "/public/company-info",
         "/public/get-asset",
@@ -676,6 +697,20 @@ auth_key=${PUSHER_KEY}&auth_timestamp=${timestamp}&auth_version=${authVersion}&b
           effectiveAt: hasCurrentPeriod ? company.billing_cycle_anchor : null
         }), { headers: corsHeaders });
       }
+      if (url.pathname === "/get-pricing-config" && method === "GET") {
+        try {
+          const globalPricing = await loadGlobalPricing(env.DB);
+          return new Response(JSON.stringify({ success: true, globalPricing }), {
+            headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" }
+          });
+        } catch (error) {
+          console.error("Sistem fiyatlandırması okunamadı:", error);
+          return new Response(JSON.stringify({ success: false, error: "Güncel fiyat bilgileri şu anda alınamıyor." }), {
+            status: 503,
+            headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" }
+          });
+        }
+      }
       if (url.pathname === "/get-billing-info" && method === "GET") {
         const slug = url.searchParams.get("slug");
         const company = await env.DB.prepare("SELECT subscription_status, billing_interval, pending_billing_interval, billing_cycle_anchor, billing_period_start, pending_prorata_amount, pending_prorata_tier, custom_monthly_price, custom_annual_price, free_months_balance, has_masterboss_gift FROM companies WHERE slug = ?").bind(slug || "").first();
@@ -686,7 +721,8 @@ auth_key=${PUSHER_KEY}&auth_timestamp=${timestamp}&auth_version=${authVersion}&b
         const freeMonths = company?.free_months_balance || 0;
         const hasMasterbossGift = company?.has_masterboss_gift || 0;
         const billingInterval = company?.billing_interval === "annual" ? "annual" : "monthly";
-        const pricing = getPlanPrice(assetCount, billingInterval);
+        const globalPricing = await loadGlobalPricing(env.DB);
+        const pricing = getPlanPrice(assetCount, billingInterval, globalPricing);
         const monthlyPrice = pricing.id === "custom" ? Number(company?.custom_monthly_price || 0) || null : pricing.monthlyPrice;
         const annualPrice = pricing.id === "custom" ? Number(company?.custom_annual_price || 0) || null : pricing.annualPrice;
         const monthlyEquivalent = pricing.id === "custom" ? monthlyPrice : pricing.monthlyEquivalent;
@@ -699,6 +735,7 @@ auth_key=${PUSHER_KEY}&auth_timestamp=${timestamp}&auth_version=${authVersion}&b
         }
         return new Response(JSON.stringify({
           success: true,
+          globalPricing,
           status: company?.subscription_status || "unknown",
           assetCount,
           billingInterval,
@@ -892,6 +929,7 @@ auth_key=${PUSHER_KEY}&auth_timestamp=${timestamp}&auth_version=${authVersion}&b
             console.error("Referans kodu olu\u015Fturulurken hata:", e);
           }
         }
+        const pricingConfig = userAuth.role === "Usta" ? null : await loadGlobalPricing(env.DB);
         const dashboardData = {
           growthAdvice,
           smsConfig: await (async () => {
@@ -918,6 +956,7 @@ auth_key=${PUSHER_KEY}&auth_timestamp=${timestamp}&auth_version=${authVersion}&b
           custom_per_asset_price: company?.custom_per_asset_price,
           custom_monthly_price: company?.custom_monthly_price,
           custom_annual_price: company?.custom_annual_price,
+          pricing_config: pricingConfig,
           free_months_balance: company?.free_months_balance || 0,
           has_masterboss_gift: company?.has_masterboss_gift || 0,
           // Masterboss hediye bayrağı
@@ -1031,6 +1070,7 @@ auth_key=${PUSHER_KEY}&auth_timestamp=${timestamp}&auth_version=${authVersion}&b
           dashboardData.custom_per_asset_price = undefined;
           dashboardData.custom_monthly_price = undefined;
           dashboardData.custom_annual_price = undefined;
+          dashboardData.pricing_config = undefined;
           dashboardData.free_months_balance = undefined;
           dashboardData.has_masterboss_gift = undefined;
           dashboardData.stats = [];
@@ -2575,7 +2615,7 @@ Otomatik olarak size atand\u0131!`,
       if (url.pathname === "/masterboss-data" && method === "GET") {
         if (!await verifyMasterboss(request))
           return new Response(JSON.stringify({ error: "Yetkisiz i\u015Flem!" }), { status: 403, headers: corsHeaders });
-        const globalPricing = { tiers: PRICING_TIERS };
+        const globalPricing = await loadGlobalPricing(env.DB);
         const companies = await safeAll(env.DB.prepare(`
           SELECT c.*,
                  COALESCE(staff_counts.total_staff, 0) as total_staff,
@@ -2649,7 +2689,7 @@ Otomatik olarak size atand\u0131!`,
           supportSummary: supportSummary || { total: 0, open: 0 },
           referrals: autoReferrals,
           rewards: []
-        }), { headers: corsHeaders });
+        }), { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
       }
       if (url.pathname === "/masterboss-resolve-ticket" && method === "POST") {
         if (!await verifyMasterboss(request))
@@ -2774,9 +2814,9 @@ Otomatik olarak size atand\u0131!`,
             note: "Firma gideri finances kayıtlarından kesin olarak okunur. Cloudflare altyapı faturası hesap geneli olduğu için firma bazında dağıtılmaz."
           }
         };
-        const globalPricingForCompany = { tiers: PRICING_TIERS };
+        const globalPricingForCompany = await loadGlobalPricing(env.DB);
         const billingInterval = companyRecord.billing_interval === "annual" ? "annual" : "monthly";
-        const planPrice = getPlanPrice(details.elevators, billingInterval);
+        const planPrice = getPlanPrice(details.elevators, billingInterval, globalPricingForCompany);
         const customMonthlyPrice = Number(companyRecord.custom_monthly_price || 0) || null;
         const customAnnualPrice = Number(companyRecord.custom_annual_price || 0) || null;
         const monthlyEquivalent = planPrice.id === "custom" ? customMonthlyPrice : planPrice.monthlyEquivalent;
@@ -2821,7 +2861,7 @@ Otomatik olarak size atand\u0131!`,
           globalPricing: globalPricingForCompany,
           stats: details,
           economics
-        }), { headers: corsHeaders });
+        }), { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
       }
       if (url.pathname === "/masterboss-update-subscription" && request.method === "POST") {
         if (!await verifyMasterboss(request))
@@ -2908,10 +2948,36 @@ Otomatik olarak size atand\u0131!`,
       if (url.pathname === "/masterboss-update-global-pricing" && request.method === "POST") {
         if (!await verifyMasterboss(request))
           return new Response(JSON.stringify({ error: "Yetkisiz işlem!" }), { status: 403, headers: corsHeaders });
-        return new Response(JSON.stringify({
-          success: false,
-          error: "Sistem genel fiyatları sabittir; şirket fiyatları asansör adedi ve yayınlanan paket tarifesine göre hesaplanır."
-        }), { status: 410, headers: corsHeaders });
+        let tiers;
+        try {
+          const body = await request.json();
+          tiers = validatePricingTiers(body?.tiers);
+        } catch (error) {
+          return new Response(JSON.stringify({ success: false, error: error.message || "Fiyat verileri geçersiz." }), {
+            status: 400,
+            headers: { ...corsHeaders, "Content-Type": "application/json" }
+          });
+        }
+
+        try {
+          const updatedAt = new Date().toISOString();
+          await env.DB.batch([
+            env.DB.prepare("INSERT INTO system_settings (key, value) VALUES ('global_pricing_tiers', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+              .bind(JSON.stringify(tiers)),
+            env.DB.prepare("INSERT INTO system_settings (key, value) VALUES ('global_pricing_updated_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+              .bind(updatedAt)
+          ]);
+          const globalPricing = await loadGlobalPricing(env.DB);
+          return new Response(JSON.stringify({ success: true, globalPricing }), {
+            headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" }
+          });
+        } catch (error) {
+          console.error("Sistem fiyatlandırması kaydedilemedi:", error);
+          return new Response(JSON.stringify({ success: false, error: "Fiyatlar kaydedilemedi. Lütfen tekrar deneyin." }), {
+            status: 500,
+            headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" }
+          });
+        }
       }
 
       if (url.pathname === "/add-quote" && method === "POST") {
@@ -3404,21 +3470,46 @@ Otomatik olarak size atand\u0131!`,
       await env.DB.prepare("DELETE FROM api_rate_limits WHERE window_start < ?").bind(now.getTime() - 24 * 60 * 60 * 1e3).run();
       const lockCutoff = new Date(now);
       lockCutoff.setDate(lockCutoff.getDate() - 1);
-      await env.DB.prepare(`
-                UPDATE companies 
-                SET subscription_status = 'past_due' 
-                WHERE (
-                  subscription_status = 'trialing'
-                  AND trial_ends_at < ?
-                  AND COALESCE((SELECT SUM(CASE WHEN CAST(COALESCE(a.elevator_count, 1) AS INTEGER) > 0 THEN CAST(COALESCE(a.elevator_count, 1) AS INTEGER) ELSE 1 END) FROM assets a WHERE a.company_slug = companies.slug), 0) > 20
-                )
-                OR (
-                  subscription_status = 'active'
-                  AND billing_cycle_anchor < ?
-                  AND slug NOT IN (SELECT company_slug FROM company_rewards WHERE free_months_balance > 0)
-                  AND COALESCE((SELECT SUM(CASE WHEN CAST(COALESCE(a.elevator_count, 1) AS INTEGER) > 0 THEN CAST(COALESCE(a.elevator_count, 1) AS INTEGER) ELSE 1 END) FROM assets a WHERE a.company_slug = companies.slug), 0) > 20
-                )
-            `).bind(lockCutoff.toISOString(), lockCutoff.toISOString()).run();
+      const expiredCompanies = await env.DB.prepare(`
+        SELECT slug, subscription_status, billing_interval, custom_monthly_price, custom_annual_price,
+               COALESCE(free_months_balance, 0) AS free_months_balance,
+               COALESCE(has_masterboss_gift, 0) AS has_masterboss_gift,
+               COALESCE((
+                 SELECT SUM(
+                   CASE
+                     WHEN CAST(COALESCE(a.elevator_count, 1) AS INTEGER) > 0
+                     THEN CAST(COALESCE(a.elevator_count, 1) AS INTEGER)
+                     ELSE 1
+                   END
+                 )
+                 FROM assets a
+                 WHERE a.company_slug = companies.slug
+               ), 0) AS total_elevators
+        FROM companies
+        WHERE (
+          subscription_status = 'trialing'
+          AND trial_ends_at < ?
+        ) OR (
+          subscription_status = 'active'
+          AND billing_cycle_anchor < ?
+          AND slug NOT IN (SELECT company_slug FROM company_rewards WHERE free_months_balance > 0)
+        )
+      `).bind(lockCutoff.toISOString(), lockCutoff.toISOString()).all();
+      const pricingConfig = await loadGlobalPricing(env.DB);
+      for (const company of expiredCompanies.results || []) {
+        if (Number(company.has_masterboss_gift) === 1 || Number(company.free_months_balance) > 0) continue;
+        const elevatorCount = Number(company.total_elevators || 0);
+        const interval = company.billing_interval === "annual" ? "annual" : "monthly";
+        const pricing = getPlanPrice(elevatorCount, interval, pricingConfig);
+        const selectedPrice = pricing.id === "custom"
+          ? Number(company[interval === "annual" ? "custom_annual_price" : "custom_monthly_price"] || 0)
+          : Number(pricing.price || 0);
+        if (selectedPrice > 0 || pricing.id === "custom" && selectedPrice <= 0) {
+          await env.DB.prepare("UPDATE companies SET subscription_status = 'past_due' WHERE slug = ? AND subscription_status = ?")
+            .bind(company.slug, company.subscription_status)
+            .run();
+        }
+      }
       const msgCutoff = new Date(now);
       msgCutoff.setDate(msgCutoff.getDate() - 3);
       const jobCutoff = new Date(now);

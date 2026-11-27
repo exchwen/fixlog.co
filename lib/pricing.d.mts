@@ -9,8 +9,9 @@ export interface PricingTier {
 }
 
 export const PRICING_TIERS: PricingTier[];
-export function getPricingTier(elevatorCount: number): PricingTier;
-export function getPlanPrice(elevatorCount: number, interval?: BillingInterval): PricingTier & {
+export function validatePricingTiers(input: PricingTier[] | { tiers: PricingTier[] }): PricingTier[];
+export function getPricingTier(elevatorCount: number, pricingConfig?: PricingTier[] | { tiers: PricingTier[] }): PricingTier;
+export function getPlanPrice(elevatorCount: number, interval?: BillingInterval, pricingConfig?: PricingTier[] | { tiers: PricingTier[] }): PricingTier & {
   interval: BillingInterval;
   price: number | null;
   monthlyEquivalent: number | null;
@@ -21,4 +22,5 @@ export function calculateProratedUpgrade(
   newElevatorCount: number,
   daysRemaining: number,
   periodDays?: number,
+  pricingConfig?: PricingTier[] | { tiers: PricingTier[] },
 ): number | null;

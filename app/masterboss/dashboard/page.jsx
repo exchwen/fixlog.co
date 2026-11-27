@@ -6,7 +6,7 @@ import { Building2, Users, Activity, BarChart3, LogOut, TicketCheck, Gift, Alert
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, PieChart, Pie, Cell } from "recharts";
 import toast from "react-hot-toast";
 import DynamicPWA from "@/components/DynamicPWA";
-import { getPlanPrice, PRICING_TIERS } from "@/lib/pricing.mjs";
+import { getPlanPrice } from "@/lib/pricing.mjs";
 
 const isResolvedTicket = (status) => {
   const normalized = String(status || '').trim().toLocaleLowerCase('tr-TR');
@@ -19,10 +19,10 @@ const isBillableSubscription = (company, elevatorCount = 0) => (
   Number(company?.free_months_balance || 0) <= 0 &&
   Number(elevatorCount) > 0
 );
-const getSubscriptionEconomics = (company, elevatorCount) => {
+const getSubscriptionEconomics = (company, elevatorCount, globalPricing) => {
   const normalizedElevatorCount = Number(elevatorCount) || 0;
   const billingInterval = company?.billing_interval === "annual" ? "annual" : "monthly";
-  const pricing = getPlanPrice(normalizedElevatorCount, billingInterval);
+  const pricing = getPlanPrice(normalizedElevatorCount, billingInterval, globalPricing);
   const monthlyPrice = pricing.id === "custom" ? Number(company?.custom_monthly_price || 0) || null : pricing.monthlyEquivalent;
   const annualPrice = pricing.id === "custom" ? Number(company?.custom_annual_price || 0) || null : pricing.annualPrice;
   const currentPeriodPrice = pricing.id === "custom"
@@ -137,6 +137,8 @@ export default function MasterbossDashboard() {
   const [companyInsights, setCompanyInsights] = useState([]);
   const [companyInsightsLoading, setCompanyInsightsLoading] = useState(false);
   const [cloudflareBilling, setCloudflareBilling] = useState(null);
+  const [pricingForm, setPricingForm] = useState([]);
+  const [isSavingGlobalPricing, setIsSavingGlobalPricing] = useState(false);
 
 // 🚀 PWA KURULUM STATE'LERİ
 const [deferredPrompt, setDeferredPrompt] = useState(null);
@@ -279,6 +281,54 @@ useEffect(() => {
   };
 
   const { companies = EMPTY_LIST, tickets = EMPTY_LIST, referrals = EMPTY_LIST, stats = {}, supportSummary = {}, globalPricing } = data || {};
+
+  useEffect(() => {
+    if (!Array.isArray(globalPricing?.tiers)) return;
+    setPricingForm(globalPricing.tiers.map((tier) => ({
+      ...tier,
+      monthlyPrice: String(tier.monthlyPrice),
+      annualPrice: String(tier.annualPrice)
+    })));
+  }, [globalPricing]);
+
+  const handleSaveGlobalPricing = async () => {
+    if (!globalPricing?.tiers || isSavingGlobalPricing) return;
+    const token = localStorage.getItem("masterbossToken");
+    if (!token) return toast.error("Yetkisiz işlem!");
+
+    const tiers = pricingForm.map((tier) => ({
+      id: tier.id,
+      monthlyPrice: Number(tier.monthlyPrice),
+      annualPrice: Number(tier.annualPrice)
+    }));
+    if (pricingForm.some((tier) => String(tier.monthlyPrice).trim() === "" || String(tier.annualPrice).trim() === "")
+      || tiers.some((tier) => !Number.isSafeInteger(tier.monthlyPrice) || tier.monthlyPrice < 0 || !Number.isSafeInteger(tier.annualPrice) || tier.annualPrice < 0)) {
+      return toast.error("Aylık ve yıllık fiyatları sıfır veya daha büyük tam sayı olarak girin.");
+    }
+
+    setIsSavingGlobalPricing(true);
+    try {
+      const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "https://api.fixlog.co";
+      const response = await fetch(`${BASE_URL}/masterboss-update-global-pricing`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${token}`
+        },
+        body: JSON.stringify({ tiers })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error || "Fiyatlar kaydedilemedi.");
+
+      setData((previous) => previous ? { ...previous, globalPricing: result.globalPricing } : previous);
+      toast.success("Fiyatlar tüm sisteme uygulandı.");
+    } catch (error) {
+      console.error("Sistem fiyatlandırması kaydedilemedi:", error);
+      toast.error(error instanceof Error ? error.message : "Fiyatlar kaydedilemedi.");
+    } finally {
+      setIsSavingGlobalPricing(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -749,15 +799,61 @@ useEffect(() => {
               </div>
               
               <div className="bg-white/5 border border-white/10 backdrop-blur-lg shadow-xl rounded-2xl p-4 sm:p-5 mb-6">
-                <h4 className="text-sm sm:text-base text-white font-bold flex items-center gap-2 mb-1"><Database size={16} className="text-blue-500" /> Asansör adedine göre fiyat politikası</h4>
-                <p className="text-[11px] sm:text-xs text-neutral-500 leading-tight mb-4">Aylık ve yıllık tutarlar KDV dahildir. 500 ve üzeri için firmaya özel teklif tanımlanır.</p>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                  {PRICING_TIERS.map((tier) => {
-                    const monthly = getPlanPrice(tier.minElevators, 'monthly').price;
-                    const annual = getPlanPrice(tier.minElevators, 'annual').price;
-                    return <div key={tier.id} className="rounded-xl border border-white/10 bg-neutral-950/70 p-3"><div className="text-[10px] font-bold text-neutral-400">{tier.minElevators}–{tier.maxElevators} asansör</div><div className="mt-2 text-sm font-black text-white">₺{Number(monthly).toLocaleString('tr-TR')} / ay</div><div className="mt-1 text-[10px] font-bold text-blue-300">₺{Number(annual).toLocaleString('tr-TR')} / yıl</div></div>;
-                  })}
-                  <div className="rounded-xl border border-blue-400/30 bg-blue-950/30 p-3"><div className="text-[10px] font-bold text-neutral-400">500+ asansör</div><div className="mt-2 text-sm font-black text-white">Özel teklif</div><div className="mt-1 text-[10px] font-bold text-blue-300">Firma bazında</div></div>
+                <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div>
+                    <h4 className="text-sm sm:text-base text-white font-bold flex items-center gap-2 mb-1"><Database size={16} className="text-blue-500" /> Asansör adedine göre fiyat politikası</h4>
+                    <p className="text-[11px] sm:text-xs text-neutral-500 leading-tight">Aylık ve yıllık tutarlar KDV dahildir. Paket aralıkları sabittir; 500+ için firmaya özel teklif tanımlanır.</p>
+                    {globalPricing?.updatedAt && <p className="mt-1 text-[10px] text-neutral-600">Son güncelleme: {new Date(globalPricing.updatedAt).toLocaleString('tr-TR')}</p>}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSaveGlobalPricing}
+                    disabled={!globalPricing?.tiers || isSavingGlobalPricing}
+                    className="shrink-0 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-black text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isSavingGlobalPricing ? 'Kaydediliyor...' : 'Fiyatları tüm sisteme uygula'}
+                  </button>
+                </div>
+                <p className="mb-4 rounded-lg border border-blue-400/15 bg-blue-500/5 px-3 py-2 text-[10px] leading-relaxed text-blue-200/80">
+                  Kaydedilen tutarlar fiyat sayfası, firma panelleri, plan yükseltme ve abonelik hesaplarında merkezi olarak kullanılır.
+                </p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  {pricingForm.map((tier) => (
+                    <div key={tier.id} className="rounded-xl border border-white/10 bg-neutral-950/70 p-3">
+                      <div className="mb-3 text-[10px] font-bold text-neutral-300">{tier.minElevators}–{tier.maxElevators} asansör</div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="text-[9px] font-bold uppercase tracking-wide text-neutral-500">
+                          Aylık (₺)
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={tier.monthlyPrice}
+                            onChange={(event) => setPricingForm((previous) => previous.map((item) => item.id === tier.id ? { ...item, monthlyPrice: event.target.value } : item))}
+                            disabled={!globalPricing?.tiers || isSavingGlobalPricing}
+                            className="mt-1 w-full rounded-lg border border-white/10 bg-black/50 px-2.5 py-2 text-sm font-bold text-white outline-none focus:border-blue-500 disabled:opacity-50"
+                          />
+                        </label>
+                        <label className="text-[9px] font-bold uppercase tracking-wide text-neutral-500">
+                          Yıllık (₺)
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={tier.annualPrice}
+                            onChange={(event) => setPricingForm((previous) => previous.map((item) => item.id === tier.id ? { ...item, annualPrice: event.target.value } : item))}
+                            disabled={!globalPricing?.tiers || isSavingGlobalPricing}
+                            className="mt-1 w-full rounded-lg border border-white/10 bg-black/50 px-2.5 py-2 text-sm font-bold text-white outline-none focus:border-blue-500 disabled:opacity-50"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  ))}
+                  <div className="rounded-xl border border-blue-400/30 bg-blue-950/30 p-3">
+                    <div className="text-[10px] font-bold text-neutral-400">500+ asansör</div>
+                    <div className="mt-2 text-sm font-black text-white">Özel teklif</div>
+                    <div className="mt-1 text-[10px] font-bold text-blue-300">Firma bazında tanımlanır</div>
+                  </div>
                 </div>
               </div>
 

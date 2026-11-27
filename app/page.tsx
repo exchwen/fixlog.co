@@ -45,7 +45,7 @@ import {
 
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/lib/firebase'; 
-import { getPlanPrice, PRICING_TIERS } from '@/lib/pricing.mjs';
+import { getPlanPrice, PRICING_TIERS, validatePricingTiers } from '@/lib/pricing.mjs';
 
 // Sabit veriler
 const OPERATION_SCENARIOS = [
@@ -142,6 +142,16 @@ const FEATURES = [
     title: 'Satın Alma ve Malzeme Takibi',
     desc: 'Depo miktarlarını izleyin, tedarikçi siparişlerini ve sahadan gelen malzeme taleplerini aynı operasyon akışında takip edin.',
   },
+  {
+    icon: MapPin,
+    title: 'Müşteri & Bina Yönetimi',
+    desc: 'Müşteri ve bina bilgilerini asansör kayıtlarıyla ilişkilendirin; iletişim ve servis geçmişine tek yerden ulaşın.',
+  },
+  {
+    icon: ClipboardList,
+    title: 'Arıza & İş Emri Takibi',
+    desc: 'Arızaları ilgili asansöre bağlayıp saha ekibine atayın; iş durumunu ve çözüm geçmişini takip edin.',
+  },
 ];
 
 const PAIN_POINTS = [
@@ -153,7 +163,7 @@ const PAIN_POINTS = [
   {
     icon: MessageSquareText,
     title: 'Sahadaki bilgi ofise geç ulaşıyor',
-    desc: 'Teknisyen işin durumunu telefonundan güncellesin; yapılan işi, fotoğrafı ve müşteri imzasını aynı kayda eklesin.',
+    desc: 'Teknisyen işin durumunu telefonundan güncellesin; yapılan işi, fotoğrafı ve müşteri imzasını kaydetsin, uygun mobil tarayıcılarda notlarını sesle yazdırsın.',
   },
   {
     icon: QrCode,
@@ -164,6 +174,46 @@ const PAIN_POINTS = [
     icon: Package,
     title: 'Depodaki parçalar beklenmedik anda bitiyor',
     desc: 'Parça miktarlarını takip edin, azalan stoklar için uyarı alın ve tedarik siparişlerinizi kaydedin.',
+  },
+  {
+    icon: WifiOff,
+    title: 'İnternet kesintisi saha işini durduruyor',
+    desc: 'Bağlantı yokken yapılan desteklenen işlemler cihazda sıraya alınır, internet gelince sisteme aktarılır.',
+  },
+  {
+    icon: Users,
+    title: 'Ekibin iş dağılımı net görünmüyor',
+    desc: 'İşleri teknisyenlere atayın; kimin sahada, müsait veya iş beklediğini ve işlerin durumunu takip edin.',
+  },
+  {
+    icon: MapPin,
+    title: 'Müşteri ve asansör kayıtları dağınık kalıyor',
+    desc: 'Müşteri, bina ve asansör bilgilerini ilişkilendirin; ilgili cihazları ve servis geçmişini aynı yerden bulun.',
+  },
+  {
+    icon: Briefcase,
+    title: 'Teklif onayı için evrak trafiği uzuyor',
+    desc: 'Teklif bağlantısını müşteriye gönderin; müşteri belgeyi çevrimiçi inceleyip dijital olarak imzalayabilsin.',
+  },
+  {
+    icon: CreditCard,
+    title: 'Gelir ve gider hareketleri dağınık kalıyor',
+    desc: 'İşletme gelirlerini ve giderlerini kasada kaydedin; sahadan girilen işlemleri onay bekleyenler arasında takip edin.',
+  },
+  {
+    icon: Bell,
+    title: 'Acil çağrılar ve arızalar gözden kaçabiliyor',
+    desc: 'Sahadan gelen arıza bildirimlerini ve acil durum çağrılarını tek ekranda görüntüleyip müdahale durumunu güncelleyin.',
+  },
+  {
+    icon: LineChart,
+    title: 'Tamamlanan işler ve ekip performansı belirsiz',
+    desc: 'Tamamlanan iş sayılarını ve ekip kayıtlarını inceleyerek iş yükünü ve ilerlemeyi takip edin.',
+  },
+  {
+    icon: Package,
+    title: 'Tedarik siparişlerinin teslimi belirsiz',
+    desc: 'Sipariş edilen ve teslim alınan miktarları ayrı izleyin; kısmi teslimatları ve bekleyen malzemeleri takip edin.',
   },
 ];
 
@@ -187,6 +237,41 @@ export default function LandingPage() {
 
   const [issueIndex, setIssueIndex] = useState(0);
   const [billingInterval, setBillingInterval] = useState<'monthly' | 'annual'>('annual');
+  const [pricingTiers, setPricingTiers] = useState(PRICING_TIERS);
+  const [pricingLoaded, setPricingLoaded] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadPricing = async () => {
+      try {
+        const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://api.fixlog.co';
+        const response = await fetch(`${apiUrl}/get-pricing-config`, { cache: 'no-store' });
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+          throw new Error(result.error || 'Güncel fiyat tarifesi alınamadı.');
+        }
+        const tiers = validatePricingTiers(result.globalPricing);
+        if (!cancelled) {
+          setPricingTiers(tiers);
+        }
+      } catch (error) {
+        console.error('Güncel fiyat tarifesi yüklenemedi:', error);
+      } finally {
+        if (!cancelled) setPricingLoaded(true);
+      }
+    };
+    loadPricing();
+    return () => { cancelled = true; };
+  }, []);
+
+  const firstTier = pricingTiers[0];
+  const firstTierIsFree = firstTier?.monthlyPrice === 0 && firstTier?.annualPrice === 0;
+  const hasAnnualSavings = pricingTiers.some((tier) =>
+    tier.monthlyPrice !== null && tier.annualPrice !== null && tier.monthlyPrice * 12 > tier.annualPrice
+  );
+  const pricingSummary = firstTierIsFree
+    ? `1–${firstTier.maxElevators} asansör ücretsiz`
+    : 'Güncel fiyatlar paketlerde gösterilir';
 
   const [mockupTab, setMockupTab] = useState('dashboard');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -324,11 +409,11 @@ export default function LandingPage() {
 const PRICING_FAQS = [
   {
     question: 'FixLog.co ücretsiz deneme sunuyor mu?',
-    answer: '1–20 asansör paketi ücretsizdir. 21 ve üzeri asansör paketlerinde kredi kartı gerektirmeyen 30 günlük deneme vardır.',
+    answer: 'Tüm paketlerde kredi kartı gerektirmeyen 30 günlük ücretsiz deneme vardır. Deneme sonrası ücret, seçilen fatura dönemi ve güncel tarifeye göre belirlenir.',
   },
   {
     question: '1–20 asansör için ücret öder miyim?',
-    answer: 'Hayır. 1–20 asansörü yöneten firmalar FixLog.co’yu ücretsiz kullanabilir.',
+    answer: '1–20 asansör paketi için güncel aylık ve yıllık tutarlar fiyatlandırma kartlarında gösterilir.',
   },
   {
     question: 'FixLog.co fiyatı nasıl belirleniyor?',
@@ -336,7 +421,7 @@ const PRICING_FAQS = [
   },
   {
     question: 'Yıllık ödeme seçeneğinde ne kadar tasarruf edilir?',
-    answer: '21 ve üzeri asansör paketlerinde yıllık ödeme, aylık ödemeye kıyasla daha avantajlıdır. 1–20 asansör paketi ücretsizdir.',
+    answer: 'Aylık ve yıllık fiyatlar ayrı belirlenir. Seçtiğiniz dönem için güncel tutarı fiyatlandırma kartlarında görebilirsiniz.',
   },
   {
     question: '500 ve üzeri asansör için fiyat nedir?',
@@ -349,7 +434,11 @@ const PRICING_FAQS = [
 ];
 
 // Google için yapılandırılmış arama sonucu verisi.
-const jsonLd = {
+const createPricingJsonLd = (tiers: typeof PRICING_TIERS) => {
+  const amounts = (field: 'monthlyPrice' | 'annualPrice') => tiers.map((tier) => Number(tier[field]));
+  const monthlyPrices = amounts('monthlyPrice');
+  const annualPrices = amounts('annualPrice');
+  return {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "FixLog.co",
@@ -361,16 +450,16 @@ const jsonLd = {
     {
       "@type": "AggregateOffer",
       "name": "Aylık asansör bakım yazılımı paketleri",
-      "lowPrice": "0",
-      "highPrice": "3300",
+      "lowPrice": String(Math.min(...monthlyPrices)),
+      "highPrice": String(Math.max(...monthlyPrices)),
       "priceCurrency": "TRY",
       "offerCount": "5"
     },
     {
       "@type": "AggregateOffer",
       "name": "Yıllık asansör bakım yazılımı paketleri",
-      "lowPrice": "0",
-      "highPrice": "36000",
+      "lowPrice": String(Math.min(...annualPrices)),
+      "highPrice": String(Math.max(...annualPrices)),
       "priceCurrency": "TRY",
       "offerCount": "5"
     }
@@ -383,6 +472,7 @@ const jsonLd = {
       "url": "https://fixlog.co/icons/icon-512x512.png"
     }
   }
+};
 };
 const faqJsonLd = {
   "@context": "https://schema.org",
@@ -410,13 +500,12 @@ return (
     {/* 🚀 GOOGLE BOTLARI İÇİN GİZLİ YAPI ETİKETİ */}
     <script
       type="application/ld+json"
-      dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      dangerouslySetInnerHTML={{ __html: JSON.stringify(createPricingJsonLd(pricingTiers)) }}
     />
     <script
       type="application/ld+json"
       dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }}
     />
-
     {/* HEADER */}
       <header className="sticky top-0 z-50 bg-white/90 backdrop-blur-lg border-b border-gray-100">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
@@ -903,6 +992,34 @@ return (
           </div>
         </section>
 
+        {/* ASANSÖR FİRMALARININ ÇÖZDÜĞÜ SORUNLAR */}
+        <section className="py-16 md:py-24 bg-white px-4">
+          <div className="max-w-7xl mx-auto">
+            <div className="max-w-3xl mx-auto text-center mb-12">
+              <span className="bg-amber-100 text-amber-800 px-4 py-1.5 rounded-full font-black tracking-widest uppercase text-[10px] mb-4 inline-block">GÜNLÜK OPERASYONLAR İÇİN</span>
+              <h2 className="text-3xl md:text-4xl font-black text-gray-900 tracking-tight mb-4">Fixlog hangi sorunları çözüyor?</h2>
+              <p className="text-gray-600 leading-relaxed">Bakım firmalarında sık karşılaşılan takip ve koordinasyon yükünü, asansör odaklı dijital iş akışlarına dönüştürün.</p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {PAIN_POINTS.map((item) => (
+                <article key={item.title} className="rounded-3xl border border-gray-200 bg-gray-50 p-6 hover:border-blue-300 hover:bg-blue-50/50 transition-colors">
+                  <div className="w-12 h-12 rounded-2xl bg-blue-100 text-blue-700 flex items-center justify-center mb-5">
+                    <item.icon className="w-6 h-6" />
+                  </div>
+                  <h3 className="text-base font-black text-gray-900 mb-3 leading-snug">{item.title}</h3>
+                  <p className="text-sm text-gray-600 leading-relaxed">{item.desc}</p>
+                </article>
+              ))}
+            </div>
+            <div className="mt-10 text-center">
+              <button onClick={handleRegister} className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 px-6 py-3.5 text-white font-bold text-sm shadow-lg shadow-blue-600/20 transition-colors">
+                Asansör firmanız için ücretsiz deneyin <ArrowRight className="w-4 h-4" />
+              </button>
+              <p className="mt-3 text-xs text-gray-500">{pricingSummary}</p>
+            </div>
+          </div>
+        </section>
+
         {/* ÖZELLİKLER */}
         <section id="features" className="relative py-16 md:py-24 bg-gray-50/50 border-y border-gray-100 overflow-hidden">
           
@@ -932,7 +1049,7 @@ return (
                   transition: { staggerChildren: 0.1 },
                 },
               }}
-              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8"
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5"
             >
               {FEATURES.map((f, i) => (
                 <motion.div
@@ -941,7 +1058,7 @@ return (
                     hidden: { opacity: 0, y: 30 },
                     visible: { opacity: 1, y: 0 },
                   }}
-                  className="group relative bg-white p-6 sm:p-8 rounded-[2rem] border border-gray-200/60 hover:border-blue-300 hover:shadow-2xl hover:shadow-blue-900/10 transition-all duration-500 overflow-hidden"
+                  className="group relative bg-white p-5 sm:p-6 rounded-[2rem] border border-gray-200/60 hover:border-blue-300 hover:shadow-2xl hover:shadow-blue-900/10 transition-all duration-500 overflow-hidden"
                 >
                   <div className="absolute inset-0 bg-gradient-to-br from-blue-50/50 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none"></div>
                   <div className="absolute bottom-0 left-0 h-1.5 w-0 bg-gradient-to-r from-blue-600 to-amber-500 group-hover:w-full transition-all duration-500"></div>
@@ -964,60 +1081,40 @@ return (
           </div>
         </section>
 
-        {/* ASANSÖR FİRMALARININ ÇÖZDÜĞÜ SORUNLAR */}
-        <section className="py-16 md:py-24 bg-white px-4">
-          <div className="max-w-7xl mx-auto">
-            <div className="max-w-3xl mx-auto text-center mb-12">
-              <span className="bg-amber-100 text-amber-800 px-4 py-1.5 rounded-full font-black tracking-widest uppercase text-[10px] mb-4 inline-block">GÜNLÜK OPERASYONLAR İÇİN</span>
-              <h2 className="text-3xl md:text-4xl font-black text-gray-900 tracking-tight mb-4">Fixlog hangi sorunları çözüyor?</h2>
-              <p className="text-gray-600 leading-relaxed">Bakım firmalarında sık karşılaşılan takip ve koordinasyon yükünü, asansör odaklı dijital iş akışlarına dönüştürün.</p>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-              {PAIN_POINTS.map((item) => (
-                <article key={item.title} className="rounded-3xl border border-gray-200 bg-gray-50 p-6 hover:border-blue-300 hover:bg-blue-50/50 transition-colors">
-                  <div className="w-12 h-12 rounded-2xl bg-blue-100 text-blue-700 flex items-center justify-center mb-5">
-                    <item.icon className="w-6 h-6" />
-                  </div>
-                  <h3 className="text-base font-black text-gray-900 mb-3 leading-snug">{item.title}</h3>
-                  <p className="text-sm text-gray-600 leading-relaxed">{item.desc}</p>
-                </article>
-              ))}
-            </div>
-            <div className="mt-10 text-center">
-              <button onClick={handleRegister} className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 px-6 py-3.5 text-white font-bold text-sm shadow-lg shadow-blue-600/20 transition-colors">
-                Asansör firmanız için ücretsiz deneyin <ArrowRight className="w-4 h-4" />
-              </button>
-              <p className="mt-3 text-xs text-gray-500">1–20 asansör ücretsiz · 21+ paketlerde 30 gün deneme</p>
-            </div>
-          </div>
-        </section>
-
         {/* PAKETLER VE SIKÇA SORULAN SORULAR */}
-        <section id="fiyatlandirma" className="relative overflow-hidden bg-gradient-to-b from-slate-50 via-white to-blue-50/60 px-4 py-20 md:py-28">
-          <div className="pointer-events-none absolute -left-32 top-20 h-80 w-80 rounded-full bg-blue-200/30 blur-3xl" />
-          <div className="pointer-events-none absolute -right-32 bottom-24 h-96 w-96 rounded-full bg-indigo-200/30 blur-3xl" />
-          <div className="relative mx-auto max-w-6xl">
-            <div className="mx-auto mb-10 max-w-3xl text-center">
-              <span className="mb-4 inline-flex items-center rounded-full border border-blue-100 bg-white/80 px-4 py-2 text-[10px] font-black uppercase tracking-[0.2em] text-blue-700 shadow-sm">Şeffaf fiyatlandırma</span>
-              <h2 className="mb-4 text-3xl font-black tracking-tight text-slate-950 md:text-5xl">İlk 20 asansör ücretsiz.</h2>
-              <p className="text-base leading-relaxed text-slate-600 md:text-lg">Asansör sayınız arttıkça uygun pakete geçin. Tüm ücretli paketlerde tüm özellikler ve kullanıcılar dahildir; fiyatlara KDV dahildir.</p>
+        <section id="fiyatlandirma" className="relative overflow-hidden bg-gradient-to-b from-slate-50 via-white to-blue-50/60 px-4 py-14 md:py-20">
+          <div className="pointer-events-none absolute -left-24 top-20 h-64 w-64 rounded-full bg-blue-200/30 blur-3xl" />
+          <div className="pointer-events-none absolute -right-24 bottom-24 h-72 w-72 rounded-full bg-indigo-200/30 blur-3xl" />
+          <div className="relative mx-auto max-w-5xl">
+            <div className="mx-auto mb-7 max-w-3xl text-center">
+              <span className="mb-3 inline-flex items-center rounded-full border border-blue-100 bg-white/80 px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.16em] text-blue-700 shadow-sm">Şeffaf fiyatlandırma</span>
+              <h2 className="mb-3 text-2xl font-black tracking-tight text-slate-950 md:text-4xl">{firstTierIsFree ? `İlk ${firstTier.maxElevators} asansör ücretsiz.` : 'Asansör sayınıza göre net fiyat.'}</h2>
+              <p className="text-sm leading-relaxed text-slate-600 md:text-base">Asansör sayınıza ve seçtiğiniz fatura dönemine göre güncel fiyatı görüntüleyin. Tüm özellikler ve kullanıcılar dahildir; fiyatlara KDV dahildir.</p>
+              {!pricingLoaded && <p className="mt-2 text-xs font-semibold text-blue-700">Güncel tarife yükleniyor...</p>}
             </div>
 
-            <div className="mb-8 flex flex-col items-center gap-3">
+            <div className="mx-auto mb-6 flex w-fit max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-center text-xs font-bold text-emerald-800 sm:text-sm">
+              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide">30 gün</span>
+              <span>Tüm paketlerde ücretsiz deneme</span>
+              <span className="text-emerald-700">· Kredi kartı gerekmez</span>
+              {firstTierIsFree && <span className="w-full text-[11px] font-semibold text-emerald-700">1–{firstTier.maxElevators} asansör paketi deneme sonrasında da ücretsizdir.</span>}
+            </div>
+
+            <div className="mb-6 flex flex-col items-center gap-2.5">
               <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Fatura dönemi</span>
-              <div className="inline-flex rounded-2xl border border-slate-200/80 bg-white/90 p-1.5 shadow-lg shadow-slate-200/50 backdrop-blur" role="group" aria-label="Fatura dönemi">
-                <button type="button" onClick={() => setBillingInterval('monthly')} aria-pressed={billingInterval === 'monthly'} className={`rounded-xl px-6 py-3 text-sm font-bold transition-all ${billingInterval === 'monthly' ? 'bg-slate-950 text-white shadow-md' : 'text-slate-600 hover:bg-slate-100'}`}>Aylık</button>
-                <button type="button" onClick={() => setBillingInterval('annual')} aria-pressed={billingInterval === 'annual'} className={`rounded-xl px-6 py-3 text-sm font-bold transition-all ${billingInterval === 'annual' ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20' : 'text-slate-600 hover:bg-slate-100'}`}>Yıllık <span className="ml-1 text-[10px] opacity-80">indirimli</span></button>
+              <div className="inline-flex rounded-xl border border-slate-200/80 bg-white/90 p-1 shadow-md shadow-slate-200/40 backdrop-blur" role="group" aria-label="Fatura dönemi">
+                <button type="button" onClick={() => setBillingInterval('monthly')} aria-pressed={billingInterval === 'monthly'} className={`rounded-lg px-4 py-2.5 text-sm font-bold transition-all ${billingInterval === 'monthly' ? 'bg-slate-950 text-white shadow-md' : 'text-slate-600 hover:bg-slate-100'}`}>Aylık</button>
+                <button type="button" onClick={() => setBillingInterval('annual')} aria-pressed={billingInterval === 'annual'} className={`rounded-lg px-4 py-2.5 text-sm font-bold transition-all ${billingInterval === 'annual' ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20' : 'text-slate-600 hover:bg-slate-100'}`}>Yıllık {hasAnnualSavings && <span className="ml-1 text-[10px] opacity-80">indirimli</span>}</button>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
-              {PRICING_TIERS.map((tier) => {
-                const pricing = getPlanPrice(tier.minElevators, billingInterval);
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {pricingTiers.map((tier) => {
+                const pricing = getPlanPrice(tier.minElevators, billingInterval, pricingTiers);
                 const isFree = pricing.price === 0;
                 return (
-                  <article key={tier.id} className={`group relative overflow-hidden rounded-[1.75rem] border p-6 transition-all duration-200 hover:-translate-y-1 sm:p-7 ${isFree ? 'border-blue-200 bg-gradient-to-br from-blue-50 via-white to-white shadow-lg shadow-blue-100/70' : 'border-slate-200/80 bg-white/90 shadow-md shadow-slate-200/40 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-100/60'}`}>
-                    {isFree && <div className="absolute right-0 top-0 h-28 w-28 rounded-bl-full bg-blue-100/60" />}
+                  <article key={tier.id} className={`group relative overflow-hidden rounded-2xl border p-5 transition-all duration-200 hover:-translate-y-0.5 sm:p-6 ${isFree ? 'border-blue-200 bg-gradient-to-br from-blue-50 via-white to-white shadow-md shadow-blue-100/60' : 'border-slate-200/80 bg-white/90 shadow-sm shadow-slate-200/40 hover:border-blue-200 hover:shadow-lg hover:shadow-blue-100/50'}`}>
+                    {isFree && <div className="absolute right-0 top-0 h-24 w-24 rounded-bl-full bg-blue-100/60" />}
                     <div className="relative flex items-start justify-between gap-4">
                       <div>
                         <p className="mb-2 text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">FixLog paketi</p>
@@ -1025,23 +1122,23 @@ return (
                       </div>
                       {isFree ? (
                         <span className="rounded-full bg-blue-600 px-3 py-1.5 text-[10px] font-black uppercase tracking-wide text-white">Ücretsiz</span>
-                      ) : billingInterval === 'annual' ? (
+                      ) : billingInterval === 'annual' && pricing.annualSavings !== null && pricing.annualSavings > 0 ? (
                         <span className="rounded-full bg-emerald-50 px-3 py-1.5 text-[10px] font-black text-emerald-700">₺{Number(pricing.annualSavings).toLocaleString('tr-TR')} avantaj</span>
                       ) : null}
                     </div>
 
-                    <div className="relative mt-8">
+                    <div className="relative mt-5">
                       <div className="flex items-baseline gap-2">
-                        <span className="text-4xl font-black tracking-tight text-slate-950">₺{Number(pricing.price).toLocaleString('tr-TR')}</span>
+                        <span className="text-3xl font-black tracking-tight text-slate-950">₺{Number(pricing.price).toLocaleString('tr-TR')}</span>
                         {!isFree && <span className="text-sm font-semibold text-slate-500">/{billingInterval === 'annual' ? 'yıl' : 'ay'}</span>}
                       </div>
                       <p className="mt-2 text-sm font-semibold text-slate-500">{isFree ? 'Her zaman ücretsiz' : 'KDV dahil'}</p>
                       {billingInterval === 'annual' && !isFree && (
-                        <p className="mt-4 inline-flex rounded-lg bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600">Aylık karşılığı ₺{Number(pricing.monthlyEquivalent).toLocaleString('tr-TR')}</p>
+                        <p className="mt-3 inline-flex rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-600">Aylık karşılığı ₺{Number(pricing.monthlyEquivalent).toLocaleString('tr-TR')}</p>
                       )}
                     </div>
 
-                    <div className="mt-6 border-t border-slate-100 pt-5">
+                    <div className="mt-5 border-t border-slate-100 pt-4">
                       <p className="flex items-center gap-2 text-sm font-semibold text-slate-700">
                         <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-100 text-xs font-black text-emerald-700">✓</span>
                         Tüm özellikler ve kullanıcılar dahil
@@ -1050,12 +1147,12 @@ return (
                   </article>
                 );
               })}
-              <article className="relative flex flex-col overflow-hidden rounded-[1.75rem] border border-slate-800 bg-slate-950 p-6 text-white shadow-xl shadow-slate-300/50 sm:p-7">
+              <article className="relative flex flex-col overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 p-5 text-white shadow-lg shadow-slate-300/40 sm:p-6">
                 <div className="absolute -right-12 -top-12 h-40 w-40 rounded-full bg-blue-500/20 blur-2xl" />
                 <div className="relative">
                   <p className="mb-2 text-[10px] font-black uppercase tracking-[0.18em] text-blue-300">Kurumsal çözüm</p>
                   <h3 className="text-lg font-black tracking-tight">500+ asansör</h3>
-                  <p className="mt-8 text-3xl font-black tracking-tight">Özel fiyat</p>
+                  <p className="mt-6 text-2xl font-black tracking-tight">Özel fiyat</p>
                   <p className="mt-2 text-sm text-slate-300">İhtiyacınıza göre teklif hazırlayalım.</p>
                 </div>
                 <a href="https://wa.me/905457846752?text=500%20ve%20%C3%BCzeri%20asans%C3%B6r%20i%C3%A7in%20fiyat%20teklifi%20almak%20istiyorum." target="_blank" rel="noopener noreferrer" className="relative mt-auto pt-8">
@@ -1064,22 +1161,22 @@ return (
               </article>
             </div>
 
-            <div className="mt-8 flex flex-col items-center justify-between gap-5 rounded-3xl border border-slate-200/80 bg-white/90 p-6 shadow-lg shadow-slate-200/40 backdrop-blur sm:flex-row sm:p-8">
+            <div className="mt-6 flex flex-col items-center justify-between gap-4 rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-md shadow-slate-200/40 backdrop-blur sm:flex-row sm:p-6">
               <div className="text-center sm:text-left">
                 <h3 className="text-lg font-black text-slate-950">Hemen başlayın</h3>
-                <p className="mt-1 text-sm leading-relaxed text-slate-600">1–20 asansör ücretsiz. 21 ve üzeri paketlerde 30 gün ücretsiz deneme, kredi kartı gerekmez.</p>
+                <p className="mt-1 text-sm leading-relaxed text-slate-600">{pricingSummary}.</p>
               </div>
-              <button type="button" onClick={() => handleRegisterForInterval(billingInterval)} className="inline-flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 py-3.5 text-sm font-black text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700 sm:w-auto">
+              <button type="button" onClick={() => handleRegisterForInterval(billingInterval)} className="inline-flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-black text-white shadow-md shadow-blue-600/20 transition hover:bg-blue-700 sm:w-auto">
                 Ücretsiz hesap oluştur <ArrowRight className="h-4 w-4" />
               </button>
             </div>
             <p className="mt-4 text-center text-xs text-slate-500">Otomatik tahsilat yapılmaz.</p>
 
-            <div className="mx-auto mt-16 max-w-3xl">
-              <h2 className="text-center text-2xl md:text-3xl font-black text-gray-900 mb-7">Sıkça sorulan sorular</h2>
-              <div className="space-y-3">
+            <div className="mx-auto mt-12 max-w-3xl">
+              <h2 className="text-center text-xl font-black text-gray-900 mb-5 md:text-2xl">Sıkça sorulan sorular</h2>
+              <div className="space-y-2.5">
                 {PRICING_FAQS.map(({ question, answer }) => (
-                  <details key={question} className="group rounded-2xl border border-gray-200 bg-white p-5">
+                  <details key={question} className="group rounded-xl border border-gray-200 bg-white p-4">
                     <summary className="cursor-pointer list-none pr-6 text-sm font-black text-gray-900 marker:hidden">{question}</summary>
                     <p className="mt-3 text-sm leading-relaxed text-gray-600">{answer}</p>
                   </details>
@@ -1099,7 +1196,7 @@ return (
                   Hemen Ücretsiz Kurun
                 </h2>
                 <p className="text-gray-400 mb-8 md:mb-10 text-sm md:text-base font-medium">
-                  1–20 asansör ücretsiz. 21+ paketlerde kredi kartı gerekmeden 30 gün deneyin.
+                  {pricingSummary}.
                 </p>
                 <div className="mb-6">
                   <label className="block text-[11px] font-black text-gray-400 mb-2 uppercase tracking-widest">
@@ -1374,8 +1471,8 @@ return (
                 </span>
               </div>
               <p className="text-sm text-gray-500 leading-relaxed pr-4 font-medium">
-                İşletmenizi sıfır maliyet kaybı ve maksimum verimlilikle uçtan
-                uca yönetmenizi sağlayan yeni nesil SaaS platformu.
+                Asansör bakım firmaları için bakım planlarını, arıza kayıtlarını,
+                saha ekiplerini ve müşteri süreçlerini tek platformda yönetin.
               </p>
             </div>
             <div>

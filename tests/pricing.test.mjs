@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calculateProratedUpgrade, getPlanPrice, getPricingTier } from '../lib/pricing.mjs';
+import { calculateProratedUpgrade, getPlanPrice, getPricingTier, PRICING_TIERS, validatePricingTiers } from '../lib/pricing.mjs';
 
 test('pricing tiers include exact boundary counts', () => {
   assert.equal(getPricingTier(1).id, '1-20');
@@ -41,6 +41,25 @@ test('annual upgrade proration charges only the remaining term difference', () =
   assert.equal(calculateProratedUpgrade(0, 1, 182, 365), 0);
   assert.equal(calculateProratedUpgrade(20, 20, 182, 365), null);
   assert.equal(calculateProratedUpgrade(499, 500, 182, 365), null);
+});
+
+test('configured prices are used for plan display and prorated upgrades', () => {
+  const configuredTiers = PRICING_TIERS.map((tier) => ({ ...tier }));
+  configuredTiers[0].monthlyPrice = 120;
+  configuredTiers[0].annualPrice = 1200;
+  configuredTiers[1].monthlyPrice = 1000;
+  configuredTiers[1].annualPrice = 12000;
+
+  assert.equal(getPlanPrice(10, 'monthly', configuredTiers).price, 120);
+  assert.equal(getPlanPrice(21, 'annual', { tiers: configuredTiers }).price, 12000);
+  assert.equal(calculateProratedUpgrade(20, 21, 182, 365, configuredTiers), 5385);
+});
+
+test('pricing validation rejects missing tiers and invalid amounts', () => {
+  assert.throws(() => validatePricingTiers(PRICING_TIERS.slice(1)), TypeError);
+  const invalidTiers = PRICING_TIERS.map((tier) => ({ ...tier }));
+  invalidTiers[1].monthlyPrice = -1;
+  assert.throws(() => validatePricingTiers(invalidTiers), RangeError);
 });
 
 test('invalid count and billing interval are rejected', () => {

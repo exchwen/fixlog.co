@@ -34,7 +34,7 @@ export default function BillingTab({ data, settingsForm = {}, companySlug = '', 
     const exemptStatus = Number(rawExempt) === 1 || String(rawExempt).toLowerCase() === 'true';
     const aReferrals = Number(data?.free_months_balance ?? settingsForm?.free_months_balance ?? 0);
     const interval = data?.billing_interval === 'annual' ? 'annual' : 'monthly';
-    const pricing = getPlanPrice(elevatorsCount, interval);
+    const pricing = getPlanPrice(elevatorsCount, interval, data?.pricing_config);
     const isCustom = pricing.id === 'custom';
     const customMonthlyPrice = Number(data?.custom_monthly_price || 0) || null;
     const customAnnualPrice = Number(data?.custom_annual_price || 0) || null;
@@ -113,7 +113,7 @@ export default function BillingTab({ data, settingsForm = {}, companySlug = '', 
                 ) : totalElevatorsCount === 0 || isFreePlan ? (
                   <>
                     <h4 className="text-sm font-black text-emerald-900">Ücretsiz kullanım</h4>
-                    <p className="mt-1 text-xs text-emerald-800">{totalElevatorsCount === 0 ? 'Asansör ekleyene kadar plan ücreti alınmaz.' : '1–20 asansör için plan ücreti alınmaz.'}</p>
+                    <p className="mt-1 text-xs text-emerald-800">{totalElevatorsCount === 0 ? 'Asansör ekleyene kadar plan ücreti alınmaz.' : 'Güncel tarifeye göre bu plan ücretsizdir.'}</p>
                   </>
                 ) : (
                   <>
@@ -153,7 +153,7 @@ export default function BillingTab({ data, settingsForm = {}, companySlug = '', 
                     <>
                         <span className="block text-lg font-black mb-1 text-emerald-600">Ücretsiz Plan</span>
                         <span className="block text-[10px] font-bold text-emerald-700 uppercase mb-1.5">
-                            {totalElevatorsCount === 0 ? 'Asansör ekleyene kadar' : '1–20 asansör için'}
+                            {totalElevatorsCount === 0 ? 'Asansör ekleyene kadar' : 'Güncel tarifeye göre'}
                         </span>
                     </>
                 ) : subStatus === 'trialing' ? (
