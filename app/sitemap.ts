@@ -4,6 +4,11 @@ import { blogArticles } from './blog/content';
 export default function sitemap(): MetadataRoute.Sitemap {
   const publicPages: MetadataRoute.Sitemap = [
     {
+      url: 'https://fixlog.co/asansor-bakim-programi',
+      changeFrequency: 'monthly',
+      priority: 0.9,
+    },
+    {
       url: 'https://fixlog.co',
       lastModified: new Date(),
       changeFrequency: 'weekly',
